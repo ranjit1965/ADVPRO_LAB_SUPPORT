@@ -973,7 +973,8 @@ def storage_xlsx(db, qs):
 # ----------------------------------------------------------------- daily activity entry
 # The old "Class" activity was removed: entries saved before that stay in the database but are left out of the report.
 ACTIVITIES = ["Seminar / Work Shop", "Marketing Support", "Course Preparation", "Self Learning / Knowledge Sharing",
-              "Faculty Development", "Travelling Time", "Others", "Raise Complaint"]
+              "Faculty Development", "Travelling Time", "Others", "Create Complaint", "Raise Complaint", "Troubleshooting",
+              "Tech Support", "Repair", "Exam Admit"]
 PLACES = ["Center", "College", "Corporate", "Work from home"]
 DAY_START = "09:00"
 DEFAULT_DROPDOWNS = {  # admin edits these in Settings > Dropdown values
@@ -988,17 +989,29 @@ DEFAULT_DROPDOWNS = {  # admin edits these in Settings > Dropdown values
     "travelModes": ["Bike", "Car", "Bus", "Train", "Auto / Cab", "Walk"],
     "othersHeadings": ["Lab maintenance", "System installation", "Inventory work", "Admin work", "Other"],
     "issueNames": ["System not working", "Network / Internet", "Power / UPS", "Projector / Display", "Software licence", "Other"],
+    "complaintLocations": ["Corporate", "Center", "College"],
+    "techPlaces": [],
+    "travelPurposes": ["Buy new", "Replace", "Resale", "Check product info"],
+    "examTypes": ["Pearson", "Red Hat", "PSI"],
 }
+OPEN_DROPDOWNS = ("complaintLocations", "techPlaces", "travelPurposes", "examTypes")  # every login may add a value to these from Daily Entry
 ACTIVITY_REQUIRED = {  # field: label, per activity
     "Seminar / Work Shop": {"semType": "Type", "college": "College name", "dept": "Dept"},
     "Marketing Support": {"mktType": "Marketing type", "college": "College name / Database name", "totalCalls": "Total calls"},
     "Course Preparation": {"course": "Course ID", "details": "Session details"},
     "Self Learning / Knowledge Sharing": {"slType": "Type", "course": "Course ID", "details": "Session details"},
     "Faculty Development": {"fdType": "Type", "remarks": "Remarks"},
-    "Travelling Time": {"fromPlace": "From place", "toPlace": "To place", "mode": "Mode of travel"},
+    "Travelling Time": {"fromPlace": "From place", "toPlace": "To place", "mode": "Mode of travel", "purpose": "Purpose"},
     "Others": {"heading": "Heading"},
-    "Raise Complaint": {"issueName": "Issue name", "issueRemarks": "Issue remarks"},
+    "Create Complaint": {"raisedBy": "Raised by", "complaint": "Complaint", "complaintType": "Type of complaint",
+                         "complaintLocation": "Raised complaint location"},
+    "Raise Complaint": {"raiseLocation": "Raise complaint location", "issueName": "Issue name"},
+    "Troubleshooting": {"compFrom": "Component from", "compName": "Component name", "workDone": "Troubleshoot work"},
+    "Tech Support": {"techPlace": "Tech support place", "productBought": "Product bought", "buyQty": "Quantity"},
+    "Repair": {"prodLocation": "Product location", "product": "Product name", "repairedBy": "How repaired"},
+    "Exam Admit": {"examType": "Exam type"},
 }
+FIELD_MAX = {"workDone": ("Troubleshoot work", 1000)}  # every other field: at most 500 characters
 
 
 ENTRY_NUMBERS = {"students": "Total students", "totalCalls": "Total calls", "quantity": "Activity quantity", "gradeA": "Grade A",
@@ -1052,8 +1065,10 @@ def _check_entry(db, e, ignore_id=None):
     for k, label in ENTRY_NUMBERS.items():
         if s(e["fields"].get(k)):
             check_whole(e["fields"][k], label, 0, 99999)
+    if e["activity"] == "Tech Support":
+        check_whole(e["fields"].get("buyQty"), "Quantity", 1, 99999)
     for k, v in e["fields"].items():
-        check_text(v, "Text", 500)
+        check_text(v, *FIELD_MAX.get(k, ("Text", 500)))
     if e["activity"] == "Marketing Support":
         graded = sum(int(s(e["fields"].get(k)) or 0) for k in ENTRY_NUMBERS if k.startswith("grade"))
         if graded > int(s(e["fields"].get("totalCalls")) or 0):
@@ -1138,13 +1153,34 @@ def set_dropdown(db, key, body):
     return "List saved (%d values)" % len(db["dropdowns"][key])
 
 
+def add_dropdown_value(db, key, body):
+    """One new value from the Daily Entry page (the + button or Ctrl+A). Removing values stays with the admin."""
+    if key not in OPEN_DROPDOWNS:
+        raise ApiError("Values cannot be added to this list here", 403)
+    v = check_text(body.get("value"), "New value", 80, True)
+    vals = db["dropdowns"][key]
+    if any(x.lower() == v.lower() for x in vals):
+        return "%s is already in the list" % v
+    if len(vals) >= 500:
+        raise ApiError("This list is full (500 values)")
+    vals.append(v)
+    return "%s added to the list" % v
+
+
 def entry_details(e):
     f = e.get("fields", {})
     order = ["college", "dept", "section", "yop", "course", "session", "students", "semType", "role", "mktType", "totalCalls",
              "fresh", "gradeA", "gradeBplus", "gradeBminus", "gradeC", "gradeNR", "database", "slType", "sessionType", "materialType",
-             "quantity", "stored", "details", "fdType", "fromPlace", "toPlace", "mode", "purpose", "heading", "issueName", "issueRemarks", "remarks"]
+             "quantity", "stored", "details", "fdType", "fromPlace", "toPlace", "mode", "purpose", "heading",
+             "raisedBy", "complaint", "complaintType", "complaintLocation", "raiseLocation", "issueName", "prodLocation", "prodType", "product",
+             "solution", "issueRemarks", "compFrom", "compName", "workDone", "techPlace", "productBought", "buyQty", "techAddress",
+             "repairedBy", "examType", "remarks"]
     names = {"semType": "type", "mktType": "type", "slType": "type", "fdType": "type", "gradeA": "A", "gradeBplus": "B+",
-             "gradeBminus": "B-", "gradeC": "C", "gradeNR": "NR", "totalCalls": "calls", "stored": "stored at"}
+             "gradeBminus": "B-", "gradeC": "C", "gradeNR": "NR", "totalCalls": "calls", "stored": "stored at",
+             "raisedBy": "raised by", "complaintType": "type", "complaintLocation": "location", "raiseLocation": "location",
+             "issueName": "issue", "issueRemarks": "remarks", "prodLocation": "product location", "prodType": "product type",
+             "compFrom": "from", "compName": "component", "workDone": "work done", "techPlace": "place", "productBought": "bought",
+             "buyQty": "quantity", "techAddress": "address", "repairedBy": "repaired", "examType": "exam"}
     parts = [("%s: %s" % (names.get(k, k), f[k])) for k in order if s(f.get(k))]
     return "; ".join(parts)
 
@@ -2548,6 +2584,8 @@ def handle_api(method, parts, body, qs):
         if ACTOR["role"] != "admin":
             raise ApiError("Only an admin can change the dropdown values", 403)
         res = set_dropdown(db, p[1], body)
+    elif p[0] == "dropdowns" and len(p) == 3 and p[2] == "add" and method == "POST":
+        res = add_dropdown_value(db, p[1], body)
     elif p[0] == "storage":
         if method == "POST" and len(p) == 2 and p[1] in STORE_KINDS:
             res = storage_add(db, p[1], body)

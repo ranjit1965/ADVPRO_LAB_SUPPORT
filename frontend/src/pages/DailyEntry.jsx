@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Briefcase, Building2, ClipboardList, Clock, Eraser, GraduationCap, House, List, ListChecks, LogOut, Pencil, Printer, Save, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Briefcase, Building2, ClipboardList, Clock, Eraser, GraduationCap, House, List, ListChecks, LogOut, Pencil, Plus, Printer, Save, Trash2 } from 'lucide-react';
 import { enc } from '../api';
 import { Modal, PageHead } from '../components/ui';
 import { useCheck, whole } from '../validate';
 
 // Daily Activity Entry: each activity of the day with its time slot (lab administration)
 const PLACE_ICONS = { Center: <Building2 />, College: <GraduationCap />, Corporate: <Briefcase />, 'Work from home': <House /> };
+const TRAVEL = ['Home', 'Office', 'College', 'Center', 'Corporate', 'Tech Support'];
 const NUMBERS = { students: 'Total students', totalCalls: 'Total calls', quantity: 'Activity quantity', gradeA: 'Grade A', gradeBplus: 'Grade B+', gradeBminus: 'Grade B-', gradeC: 'Grade C', gradeNR: 'Grade NR' };
 const mins = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
 export const hm = n => { if (!n || n < 0) return '0h'; const h = Math.floor(n / 60), m = n % 60; return (h ? h + 'h' : '') + (m ? (h ? ' ' : '') + m + 'm' : '') || '0h'; };
@@ -13,6 +14,61 @@ const fmtTime = v => { const d = v.replace(/[^0-9]/g, '').slice(0, 4); return d.
 
 const Seg = ({ value, options, onChange, bad }) => <div className={'de-seg' + (bad ? ' bad' : '')}>{options.map(o => <button type="button" key={o} className={value === o ? 'on' : ''} onClick={() => onChange(value === o ? '' : o)}>{o}</button>)}</div>;
 const F = ({ label, req, children, wide, full, note, error }) => <div className={'de-f' + (wide ? ' wide' : '') + (full ? ' full' : '') + (error ? ' invalid' : '')}><label>{label}{req && <span className="de-req"> *</span>}{note && <small className="de-count">{note}</small>}</label>{children}{error && <small className="f-err" role="alert">{error}</small>}</div>;
+
+// Where a product is. The names of the Locations page are matched by their number: "Computer Lab 1", "Lab-01" and "Lab 1" are all Lab 1.
+const LABS = ['Lab 1', 'Lab 2', 'Lab 3', 'Lab 4', 'Lab 5'];
+const labOf = loc => { const m = /lab\s*[-_#.]?\s*(?:no\.?\s*)?0*([1-5])(?!\d)/i.exec(loc || ''); return m ? 'Lab ' + m[1] : ''; };
+const atCollege = loc => /college|\bclg\b/i.test(loc || '');
+// "Outside lab" is everything the other choices of that field do not cover
+const productsAt = (assets, place, hasCollege) => assets.filter(a => a.status !== 'Dead' && (
+  place === 'Faculty laptop' ? a.employee && a.category === 'Laptop'
+    : place === 'Faculty mouse' ? a.employee && a.category === 'Mouse'
+      : place === 'College' ? !labOf(a.location) && atCollege(a.location)
+        : place === 'Outside lab' ? !labOf(a.location) && !(hasCollege && atCollege(a.location))
+          : labOf(a.location) === place));
+const productLabel = a => a.name + ' (' + a.id + ')';
+
+// Product dropdown grouped by type; a product that is not in the list can be typed
+function ProductPick({ items, place, value, onChange, bad }) {
+  const [typing, setTyping] = useState(false);
+  if (!place) return <select disabled value=""><option value="">Choose the location first</option></select>;
+  if (typing || !items.length) return <><input className={bad ? 'bad' : undefined} value={value} maxLength={120} placeholder="Type the product name" autoFocus={typing} onChange={e => onChange(e.target.value)} />
+    {items.length ? <button type="button" className="de-link" onClick={() => { setTyping(false); onChange(''); }}>Choose from the list</button> : <small className="de-hint">No products saved for {place} yet, so type the name</small>}</>;
+  const groups = {};
+  items.forEach(a => (groups[a.category || 'Other'] = groups[a.category || 'Other'] || []).push(a));
+  return <select className={bad ? 'bad' : undefined} value={value} onChange={e => { if (e.target.value === '__type') { setTyping(true); onChange(''); } else onChange(e.target.value); }}>
+    <option value="">Select ({items.length})</option>
+    {value && !items.some(a => productLabel(a) === value) && <option>{value}</option>}
+    {Object.keys(groups).sort().map(g => <optgroup key={g} label={g}>{groups[g].map(a => <option key={a.id}>{productLabel(a)}</option>)}</optgroup>)}
+    <option value="__type">Not in the list: type the name…</option></select>;
+}
+
+// Dropdown that grows: + or Ctrl+A (while the dropdown has the focus) saves a new value in the database for everyone
+function GrowSelect({ ctx, list, value, onChange, bad, what }) {
+  const [adding, setAdding] = useState(false);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const sel = useRef();
+  const vals = (ctx.state.db.dropdowns || {})[list] || [];
+  const stop = () => { setAdding(false); setText(''); setTimeout(() => sel.current && sel.current.focus(), 0); };
+  const add = async () => {
+    const v = text.trim();
+    if (!v || busy) return;
+    const have = vals.find(x => x.toLowerCase() === v.toLowerCase());
+    setBusy(true);
+    const ok = have || await ctx.run('POST', 'dropdowns/' + list + '/add', { value: v });
+    setBusy(false);
+    if (ok) { onChange(have || v); stop(); }
+  };
+  if (adding) return <div className="de-grow"><input autoFocus value={text} maxLength={80} placeholder={'New ' + what} aria-label={'New ' + what} onChange={e => setText(e.target.value)}
+    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(); } if (e.key === 'Escape') stop(); }} />
+    <button type="button" className="btn primary" disabled={!text.trim() || busy} onClick={add}>Add</button><button type="button" className="btn" onClick={stop}>Cancel</button></div>;
+  return <><div className="de-grow"><select ref={sel} className={bad ? 'bad' : undefined} value={value} onChange={e => onChange(e.target.value)}
+    onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); setAdding(true); } }}>
+    <option value="">Select</option>{vals.map(v => <option key={v}>{v}</option>)}{value && !vals.includes(value) && <option>{value}</option>}</select>
+    <button type="button" className="btn" title={'Add a new ' + what + ' (Ctrl+A)'} aria-label={'Add a new ' + what} onClick={() => setAdding(true)}><Plus /></button></div>
+    <small className="de-hint">{vals.length ? 'New value: + or Ctrl+A' : 'Nothing saved yet: add the first one with + or Ctrl+A'}</small></>;
+}
 
 function DETAILS(e) {
   const f = e.fields || {};
@@ -25,7 +81,12 @@ function DETAILS(e) {
     'Faculty Development': [pick('fdType'), pick('remarks')],
     'Travelling Time': [(f.fromPlace || '') + ' → ' + (f.toPlace || ''), pick('mode'), pick('purpose')],
     Others: [pick('heading'), pick('remarks')],
-    'Raise Complaint': [pick('issueName'), pick('issueRemarks')],
+    'Create Complaint': [pick('raisedBy'), pick('complaintType'), pick('complaintLocation'), pick('complaint')],
+    'Raise Complaint': [pick('raiseLocation'), pick('issueName'), pick('prodLocation'), pick('product') || pick('prodType'), f.solution ? 'Solution: ' + f.solution : '', pick('issueRemarks')],
+    Troubleshooting: [pick('compFrom'), pick('compName'), pick('workDone')],
+    'Tech Support': [pick('techPlace'), pick('productBought'), f.buyQty ? 'Qty ' + f.buyQty : '', pick('techAddress')],
+    Repair: [pick('prodLocation'), pick('product'), pick('repairedBy')],
+    'Exam Admit': [pick('examType')],
   };
   // an activity that no longer has a tab: show whatever was saved
   return (map[e.activity] || Object.values(f).map(String)).filter(Boolean).join(' · ') + (e.issue === 'Yes' ? ' · Issue: ' + e.issueText : '');
@@ -42,6 +103,7 @@ export function DailyEntry({ ctx }) {
   const [sel, setSel] = useState(null);
   const blank = () => ({ timeFrom: '', timeTo: '', place: 'Center', fields: {}, issue: 'No', issueText: '' });
   const [f, setF] = useState(blank);
+  const drafts = useRef({}); // what was typed in the other tabs, so one tab's fields are never saved with another's
   const dayEntries = useMemo(() => (db.dailyEntries || []).filter(e => e.user === user && e.date === date).sort((a, b) => a.timeFrom.localeCompare(b.timeFrom)), [db, user, date]);
   const declared = (db.dayStatus || []).find(x => x.user === user && x.date === date);
   const nextFrom = dayEntries.reduce((t, e) => (mins(e.timeTo) > mins(t) ? e.timeTo : t), dayStart);
@@ -59,6 +121,7 @@ export function DailyEntry({ ctx }) {
     if (graded > Number(fld('totalCalls'))) errs.totalCalls = 'The call grades add up to ' + graded + ', more than the total calls';
   }
   if (act === 'Travelling Time' && fld('toPlace') && fld('toPlace') === fld('fromPlace')) errs.toPlace = 'To place must be different from From place';
+  if (act === 'Tech Support' && !errs.buyQty) errs.buyQty = whole(fld('buyQty'), 'Quantity', 1, 99999);
   const good = t => mins(t) !== null && mins(t) < 1440 && +t.split(':')[1] < 60;
   const clash = good(from) && good(f.timeTo) && dayEntries.find(e => e.id !== editId && mins(from) < mins(e.timeTo) && mins(e.timeFrom) < mins(f.timeTo));
   errs.timeFrom = !from ? 'Time from is required' : !good(from) ? 'Enter the time as HH:MM, 00:00 to 23:59' : clash ? 'Overlaps ' + clash.activity + ' ' + clash.timeFrom + '-' + clash.timeTo : '';
@@ -69,12 +132,23 @@ export function DailyEntry({ ctx }) {
   const cls = k => (check.err(k) ? 'bad' : undefined);
   const inp = (k, ph, type) => <><input className={cls(k)} value={fld(k)} placeholder={ph} type={type || 'text'} inputMode={type === 'number' ? 'numeric' : undefined} min={type === 'number' ? 0 : undefined} maxLength={120} onChange={e => setFld(k, e.target.value)} />{er(k)}</>;
   const sel_ = (k, list, ph) => <><select className={cls(k)} value={fld(k)} onChange={e => setFld(k, e.target.value)}><option value="">{ph || 'Select'}</option>{(dd[list] || []).map(v => <option key={v}>{v}</option>)}{fld(k) && !(dd[list] || []).includes(fld(k)) && <option>{fld(k)}</option>}</select>{er(k)}</>;
-  const area = (k, ph) => <><textarea className={cls(k)} maxLength={500} value={fld(k)} placeholder={ph} onChange={e => setFld(k, e.target.value)} />{er(k)}</>;
-  const cnt = k => fld(k).length + '/500';
+  const area = (k, ph, max) => <><textarea className={cls(k)} maxLength={max || 500} value={fld(k)} placeholder={ph} onChange={e => setFld(k, e.target.value)} />{er(k)}</>;
+  const cnt = (k, max) => fld(k).length + '/' + (max || 500);
+  const pickOne = (k, list, onPick) => <><select className={cls(k)} value={fld(k)} onChange={e => (onPick ? onPick(e.target.value) : setFld(k, e.target.value))}><option value="">Select</option>{list.map(v => <option key={v} value={v}>{v}</option>)}{fld(k) && !list.includes(fld(k)) && <option>{fld(k)}</option>}</select>{er(k)}</>;
+  const seg = (k, options) => <><Seg bad={!!check.err(k)} value={fld(k)} options={options} onChange={v => setFld(k, v)} />{er(k)}</>;
+  const grow = (k, list, what) => <><GrowSelect key={k} ctx={ctx} list={list} what={what} bad={!!check.err(k)} value={fld(k)} onChange={v => setFld(k, v)} />{er(k)}</>;
+  // choosing another place empties the product chosen for the old one
+  const place_ = (k, options, clears) => pickOne(k, options, v => setF(o => ({ ...o, fields: { ...o.fields, [k]: v, ...Object.fromEntries(clears.map(c => [c, ''])) } })));
+  const product = (k, placeKey, hasCollege, type) => { const items = productsAt(db.assets || [], fld(placeKey), hasCollege).filter(a => !type || a.category === type);
+    return <><ProductPick key={act + fld(placeKey) + editId} items={items} place={fld(placeKey)} value={fld(k)} bad={!!check.err(k)} onChange={v => setFld(k, v)} />{er(k)}</>; };
+  const typesAt = place => [...new Set(place ? productsAt(db.assets || [], place, false).map(a => a.category).filter(Boolean) : db.categories || [])].sort();
+  // every complaint saved in the Raise Complaint tab, newest first
+  const complaints = (db.dailyEntries || []).filter(e => e.activity === 'Raise Complaint').sort((a, b) => (b.date + b.timeFrom).localeCompare(a.date + a.timeFrom))
+    .map(e => [e.id, e.date, e.fields.issueName, e.fields.product || e.fields.prodLocation, 'by ' + (e.userName || e.user)].filter(Boolean).join(' · '));
 
-  const clear = () => { check.reset(); setF(blank()); setEditId(null); setSel(null); };
+  const clear = () => { check.reset(); drafts.current = {}; setF(blank()); setEditId(null); setSel(null); };
   useEffect(clear, [user, date]);
-  const startEdit = e => { setAct(e.activity); setEditId(e.id); setSel(e.id); setF({ timeFrom: e.timeFrom, timeTo: e.timeTo, place: e.place, fields: { ...e.fields }, issue: e.issue || 'No', issueText: e.issueText || '' }); window.scrollTo(0, 0); };
+  const startEdit = e => { check.reset(); drafts.current = {}; setAct(e.activity); setEditId(e.id); setSel(e.id); setF({ timeFrom: e.timeFrom, timeTo: e.timeTo, place: e.place, fields: { ...e.fields }, issue: e.issue || 'No', issueText: e.issueText || '' }); window.scrollTo(0, 0); };
   const save = async () => {
     if (declared) return ctx.toast(date + ' is declared as ' + declared.declare + '. Set Declare to None first.', true);
     if (!check.ok()) return;
@@ -114,16 +188,41 @@ export function DailyEntry({ ctx }) {
     'Faculty Development': <div className="de-grid">
       <F label="Type" req wide>{sel_('fdType', 'fdTypes')}</F><F label="Remarks" req wide note={cnt('remarks')}>{area('remarks', 'What was discussed, or the break details')}</F></div>,
     'Travelling Time': <div className="de-grid">
-      <F label="From place" req wide><Seg bad={!!check.err('fromPlace')} value={fld('fromPlace')} options={['Home', 'Office', 'College']} onChange={v => setFld('fromPlace', v)} />{er('fromPlace')}</F>
-      <F label="To place" req wide><Seg bad={!!check.err('toPlace')} value={fld('toPlace')} options={['Home', 'Office', 'College']} onChange={v => setFld('toPlace', v)} />{er('toPlace')}</F>
-      <F label="Mode of travel" req wide>{sel_('mode', 'travelModes')}</F><F label="Purpose" wide>{inp('purpose', 'e.g. College class')}</F>
+      <F label="From place" req full><Seg bad={!!check.err('fromPlace')} value={fld('fromPlace')} options={TRAVEL} onChange={v => setFld('fromPlace', v)} />{er('fromPlace')}</F>
+      <F label="To place" req full><Seg bad={!!check.err('toPlace')} value={fld('toPlace')} options={TRAVEL} onChange={v => setFld('toPlace', v)} />{er('toPlace')}</F>
+      <F label="Mode of travel" req wide>{sel_('mode', 'travelModes')}</F><F label="Purpose" req wide>{grow('purpose', 'travelPurposes', 'purpose')}</F>
       <F label="Remarks" full note={cnt('remarks')}>{area('remarks', '')}</F></div>,
     Others: <div className="de-grid">
       <F label="Heading" req wide>{sel_('heading', 'othersHeadings', 'Select a heading')}</F><F label="Remarks" wide note={cnt('remarks')}>{area('remarks', 'Describe the activity (optional)')}</F>
       <div className="de-info full"><b>Please note:</b> time entered under Others is not part of activity performance. An Others entry longer than <b>1 hour</b> asks you to confirm before it is saved. Meetings should be entered in <b>Faculty Development</b>.</div></div>,
+    'Create Complaint': <div className="de-grid">
+      <F label="Raised by" req wide>{pickOne('raisedBy', ['Faculty', 'MIS', 'Admin', 'HR', 'Counsellor'])}</F>
+      <F label="Raised complaint location" req wide>{seg('complaintLocation', ['Center', 'College'])}</F>
+      <F label="Choose complaint" req full>{pickOne('complaint', complaints)}{!complaints.length && <small className="de-hint">No complaints yet. Save one in the Raise Complaint tab and it appears here.</small>}</F>
+      <F label="Type of complaint" req full>{seg('complaintType', ['Components', 'Devices', 'Inventory changes'])}</F></div>,
     'Raise Complaint': <div className="de-grid">
-      <F label="Issue name" req wide>{sel_('issueName', 'issueNames', 'Select the issue')}</F><F label="Issue remarks" req wide note={cnt('issueRemarks')}>{area('issueRemarks', 'Describe the issue you want to raise')}</F>
+      <F label="Raise complaint location" req wide>{grow('raiseLocation', 'complaintLocations', 'location')}</F>
+      <F label="Issue name" req wide>{sel_('issueName', 'issueNames', 'Select the issue')}</F>
+      <F label="Product location" wide>{place_('prodLocation', [...LABS, 'Faculty laptop', 'Faculty mouse'], ['prodType', 'product'])}</F>
+      <F label="Type of product">{pickOne('prodType', typesAt(fld('prodLocation')), v => setF(o => ({ ...o, fields: { ...o.fields, prodType: v, product: '' } })))}</F>
+      <F label="Product name">{product('product', 'prodLocation', false, fld('prodType'))}</F>
+      <F label="Solution" wide note={cnt('solution')}>{area('solution', 'How it was solved, or can be solved')}</F>
+      <F label="Remarks" wide note={cnt('issueRemarks')}>{area('issueRemarks', 'Optional')}</F>
       <div className="de-info full">The time of a Raise Complaint entry is counted with <b>Others</b>, not as activity performance. {ctx.isAdmin ? 'You add the issue names in Settings › Dropdown values.' : 'The admin adds the issue names in Settings › Dropdown values.'}</div></div>,
+    Troubleshooting: <div className="de-grid">
+      <F label="Component from" req wide>{place_('compFrom', [...LABS, 'College', 'Outside lab'], ['compName'])}</F>
+      <F label="Component name" req wide>{product('compName', 'compFrom', true)}</F>
+      <F label="Troubleshoot work" req full note={cnt('workDone', 1000)}>{area('workDone', 'What was the problem and what did you do?', 1000)}</F></div>,
+    'Tech Support': <div className="de-grid">
+      <F label="Tech support place" req wide>{grow('techPlace', 'techPlaces', 'place')}</F>
+      <F label="Product bought" req>{inp('productBought', 'Product name')}</F><F label="Quantity" req>{inp('buyQty', '', 'number')}</F>
+      <F label="Tech support address" full note={cnt('techAddress')}>{area('techAddress', 'Shop or service center address')}</F></div>,
+    Repair: <div className="de-grid">
+      <F label="Product location" req wide>{place_('prodLocation', [...LABS, 'Outside lab'], ['product'])}</F>
+      <F label="Product name" req wide>{product('product', 'prodLocation', false)}</F>
+      <F label="How repaired" req wide>{seg('repairedBy', ['Self', 'Given to shop'])}</F></div>,
+    'Exam Admit': <div className="de-grid">
+      <F label="Exam type" req wide>{grow('examType', 'examTypes', 'exam type')}</F></div>,
   };
   const users = ctx.isAdmin && st.users && st.users.length ? st.users : [{ username: me.username, name: me.name }];
   const uname = (users.find(u => u.username === user) || me).name;
@@ -142,7 +241,7 @@ export function DailyEntry({ ctx }) {
     </div></div>
 
     {declared ? <div className="panel de-declared"><b>{declared.declare === 'Leave' ? 'Leave' : 'Week off'}</b> declared for {date}{declared.by ? ' by ' + declared.by : ''}. Set Declare to None to enter activities.</div> : <div className="panel de-form">
-      <div className="de-tabs">{acts.map(a => <button key={a} type="button" className={act === a ? 'on' : ''} onClick={() => { check.reset(); setAct(a); }}>{a}</button>)}</div>
+      <div className="de-tabs">{acts.map(a => <button key={a} type="button" className={act === a ? 'on' : ''} onClick={() => { if (a === act) return; check.reset(); drafts.current[act] = f.fields; setF(o => ({ ...o, fields: drafts.current[a] || {} })); setAct(a); }}>{a}</button>)}</div>
       <div className="de-common"><div className="de-grid">
         <F label="Time from" req error={check.err('timeFrom')}><input value={from} placeholder="HH:MM" onChange={e => setF(o => ({ ...o, timeFrom: fmtTime(e.target.value) }))} /><small className="de-hint">Day starts {dayStart}</small></F>
         <F label="Time to" req error={check.err('timeTo')}><input value={f.timeTo} placeholder="HH:MM" onChange={e => setF(o => ({ ...o, timeTo: fmtTime(e.target.value) }))} autoFocus /></F>
@@ -190,7 +289,8 @@ function MyEntries({ ctx, user, name, onPick }) {
 // Settings › Dropdown values (admin): the lists used by the Daily Entry page
 const DD_LABELS = { colleges: 'Colleges / databases', depts: 'Departments', sections: 'Sections', yop: 'Year of passing (YOP)', courses: 'Courses (Course ID)',
   sessionTypes: 'Chapter / session types', materialTypes: 'Material types', fdTypes: 'Faculty Development types', travelModes: 'Modes of travel',
-  othersHeadings: 'Others headings', issueNames: 'Issue names (Raise Complaint)' };
+  othersHeadings: 'Others headings', issueNames: 'Issue names (Raise Complaint)',
+  complaintLocations: 'Raise complaint locations', techPlaces: 'Tech support places', travelPurposes: 'Travel purposes', examTypes: 'Exam types (Exam Admit)' };
 
 export function DropdownPanel({ ctx }) {
   const [err, setErr] = useState('');

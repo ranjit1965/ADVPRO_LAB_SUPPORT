@@ -1,4 +1,4 @@
-ASSETDESK v4.1 — Python backend + React app (Vite)
+ASSETDESK v4.2 — Python backend + React app (Vite)
 
 RUN (no Node.js needed: the React app is already built into static/)
 1. Install Python 3.8 or newer (see requirements.txt).
@@ -28,15 +28,21 @@ Every assignment, shift, stock transaction, maintenance record and product added
 the user who made it, shown as "by ..." in the logs and in the reports.
 
 DAILY ACTIVITY ENTRY (sidebar > Daily Entry, every login)
-   Name, activity date (today or earlier) and Declare (None / Leave / Week off). Eight activity tabs:
+   Name, activity date (today or earlier) and Declare (None / Leave / Week off). Thirteen activity tabs:
    Seminar / Work Shop, Marketing Support, Course Preparation, Self Learning / Knowledge Sharing, Faculty
-   Development, Travelling Time, Others, Raise Complaint. Each entry has Time from / Time to (HH:MM; the next
+   Development, Travelling Time, Others, Create Complaint, Raise Complaint, Troubleshooting, Tech Support,
+   Repair, Exam Admit. Each entry has Time from / Time to (HH:MM; the next
    entry starts where the last one ended, day starts 09:00), Worked at (Center / College / Corporate / Work from
    home), worked hours, the tab's own fields and "Did you face any issue?". Overlapping slots are refused.
    Save (or Ctrl+S), Clear, Delete, Exit. "Entries for the day" lists the day: select a row, then Edit.
    "My entries" lists your days and hours. Staff enter only their own day; an admin can pick anyone.
    Admin edits the dropdown lists (colleges, depts, courses, issue names, Others headings ...) in
    Settings > Dropdown values. Reports > "Daily activity" lists every entry (Excel export with filters).
+   Product dropdowns list the products of the chosen place: a location whose name has "Lab 1" in it ("Computer Lab 1") is
+   Lab 1, and so on up to Lab 5; every other place is "Outside lab". A product that is not listed can be typed.
+   + or Ctrl+A on Raise complaint location, Tech support place, Travel purpose and Exam type saves a new value for
+   everyone (any login). Removing values: admin, in Settings. In text boxes Ctrl+A still selects all.
+   Repair and Tech Support only record the work; they do not change a product's status or the stock.
    Saved in MongoDB collections "dailyEntries" and "dayStatus".
 
 CUPBOARDS, SHELVES AND BOXES (Inventory > "Cupboards & shelves" tab)

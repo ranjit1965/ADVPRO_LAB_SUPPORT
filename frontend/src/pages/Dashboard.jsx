@@ -13,12 +13,12 @@ export function Dashboard({ ctx }) {
     <PageHead title={greeting + ', ' + ctx.me.name} text={[dmy(ctx.state.today), ctx.isAdmin ? 'Admin' : 'Staff', ctx.me.username].join(' · ')}>
       {ctx.isAdmin && <a className="btn" href="/api/reports/assets.xlsx"><Download />Export Excel</a>}<button className="btn" onClick={() => ctx.open(<ProductModal ctx={ctx} />)}><Plus />Add Product</button><button className="btn primary" onClick={() => ctx.go('daily')}><FilePlus2 />New daily entry</button>
     </PageHead>
-    <div className="stats" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))' }}>
+    <div className="stats three">
       <Stat color="blue" title="Total assets" icon={<Boxes />} value={stats.total} foot={stats.assets + ' assets · ' + stats.components + ' components'} />
       <Stat color="green" title="Working" icon={<CircleCheck />} value={stats.working} foot="In working condition" />
       <Stat color="red" title="Not working" icon={<TriangleAlert />} value={stats.notWorking} foot="Faulty, under repair or dead" />
     </div>
-    <div className="stats" style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr))' }}>
+    <div className="stats five">
       <Stat color="green" title="Available" icon={<CircleCheck />} value={stats.byStatus.Available} foot="In inventory, ready to use" />
       <Stat color="blue" title="Live" icon={<MapPin />} value={stats.byStatus.Live} foot="In use at locations" />
       <Stat color="orange" title="Assigned" icon={<UserCheck />} value={stats.byStatus.Assigned} foot="Currently with employees" />

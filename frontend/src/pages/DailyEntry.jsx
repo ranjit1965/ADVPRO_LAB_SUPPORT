@@ -103,6 +103,9 @@ export function DailyEntry({ ctx }) {
   const [sel, setSel] = useState(null);
   const blank = () => ({ timeFrom: '', timeTo: '', place: 'Center', fields: {}, issue: 'No', issueText: '' });
   const [f, setF] = useState(blank);
+  const tabsRef = useRef();
+  // on a phone the activity tabs are one row that slides: keep the chosen one in sight
+  useEffect(() => { const box = tabsRef.current, on = box && box.querySelector('.on'); if (on && box.scrollWidth > box.clientWidth) box.scrollLeft = on.offsetLeft - box.offsetLeft - (box.clientWidth - on.offsetWidth) / 2; }, [act]);
   const drafts = useRef({}); // what was typed in the other tabs, so one tab's fields are never saved with another's
   const dayEntries = useMemo(() => (db.dailyEntries || []).filter(e => e.user === user && e.date === date).sort((a, b) => a.timeFrom.localeCompare(b.timeFrom)), [db, user, date]);
   const declared = (db.dayStatus || []).find(x => x.user === user && x.date === date);
@@ -241,7 +244,7 @@ export function DailyEntry({ ctx }) {
     </div></div>
 
     {declared ? <div className="panel de-declared"><b>{declared.declare === 'Leave' ? 'Leave' : 'Week off'}</b> declared for {date}{declared.by ? ' by ' + declared.by : ''}. Set Declare to None to enter activities.</div> : <div className="panel de-form">
-      <div className="de-tabs">{acts.map(a => <button key={a} type="button" className={act === a ? 'on' : ''} onClick={() => { if (a === act) return; check.reset(); drafts.current[act] = f.fields; setF(o => ({ ...o, fields: drafts.current[a] || {} })); setAct(a); }}>{a}</button>)}</div>
+      <div className="de-tabs" ref={tabsRef}>{acts.map(a => <button key={a} type="button" className={act === a ? 'on' : ''} onClick={() => { if (a === act) return; check.reset(); drafts.current[act] = f.fields; setF(o => ({ ...o, fields: drafts.current[a] || {} })); setAct(a); }}>{a}</button>)}</div>
       <div className="de-common"><div className="de-grid">
         <F label="Time from" req error={check.err('timeFrom')}><input value={from} placeholder="HH:MM" onChange={e => setF(o => ({ ...o, timeFrom: fmtTime(e.target.value) }))} /><small className="de-hint">Day starts {dayStart}</small></F>
         <F label="Time to" req error={check.err('timeTo')}><input value={f.timeTo} placeholder="HH:MM" onChange={e => setF(o => ({ ...o, timeTo: fmtTime(e.target.value) }))} autoFocus /></F>
@@ -304,7 +307,7 @@ export function DropdownPanel({ ctx }) {
     setErr(e); if (!e) ctx.run('PUT', 'dropdowns/' + key, { values });
   };
   return <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3><ListChecks />Dropdown values (Daily Entry)</h3><small>One value per line</small></div><div className="panel-body">
-    <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}><select className="field" value={key} onChange={e => setKey(e.target.value)}>{Object.keys(DD_LABELS).map(k => <option key={k} value={k}>{DD_LABELS[k]} ({(dd[k] || []).length})</option>)}</select>
+    <div className="field-row" style={{ marginBottom: 10 }}><select className="field" value={key} onChange={e => setKey(e.target.value)}>{Object.keys(DD_LABELS).map(k => <option key={k} value={k}>{DD_LABELS[k]} ({(dd[k] || []).length})</option>)}</select>
       <button className="btn primary" onClick={save}>Save list</button></div>
     <textarea className={'field' + (err ? ' bad' : '')} rows={8} style={{ width: '100%' }} value={text} onChange={e => setText(e.target.value)} />{err && <small className="f-err">{err}</small>}
   </div></div>;

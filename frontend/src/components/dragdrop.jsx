@@ -28,7 +28,7 @@ export function Chip({ a, ctx, extra }) {
 
 export function Basket({ ctx }) {
   const { db } = ctx.state;
-  const [min, setMin] = useState(false);
+  const [min, setMin] = useState(() => window.innerWidth <= 700); // on a phone it starts closed, so it does not cover the page
   const items = ctx.basket.map(id => db.assets.find(a => a.id === id)).filter(Boolean);
   return <DropZone className={'basket' + (min ? ' min' : '')} onDrop={ids => ctx.addToBasket(ids)} hint="Drop to add to basket">
     <div className="basket-head" draggable={items.length > 0} onDragStart={e => dragIds(e, items.map(a => a.id))} title={items.length ? 'Drag the whole basket onto an employee, a location or Inventory' : ''}>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Boxes, Building2, CalendarDays, ChevronDown, ChevronRight, Clock, LogOut, PanelLeftClose, PanelLeftOpen, Search, Settings } from 'lucide-react';
+import { Bell, Boxes, Building2, CalendarDays, ChevronDown, ChevronRight, Clock, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search, Settings, X } from 'lucide-react';
 
 // The window around every screen: left menu and top bar (same look as the Daily Entry Report software).
 const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } };
@@ -7,8 +7,21 @@ const keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* igno
 export const initials = n => (n || '?').split(/[\s.]+/).filter(Boolean).map(x => x[0]).join('').slice(0, 2).toUpperCase();
 export const dmy = d => String(d || '').split('-').reverse().join('/');
 
-export function Sidebar({ ctx, menu, manage, active, onLogout }) {
-  const [small, setSmall] = useState(() => read('ad_menu_small', '') === '1');
+export function Sidebar({ ctx, menu, manage, active, onLogout, drawer, onClose }) {
+  const [narrow, setNarrow] = useState(() => read('ad_menu_small', '') === '1');
+  const setSmall = setNarrow, small = narrow && !drawer; // the phone menu always shows its labels
+  const closeRef = useRef();
+  useEffect(() => {
+    if (!drawer) return undefined;
+    const back = document.activeElement;
+    closeRef.current.focus();
+    const key = e => { if (e.key === 'Escape') onClose(); };
+    // a window made wider than a phone gets the normal menu back
+    const wide = window.matchMedia('(min-width:701px)'), grown = () => { if (wide.matches) onClose(); };
+    window.addEventListener('keydown', key); wide.addEventListener('change', grown);
+    document.body.classList.add('menu-open');
+    return () => { window.removeEventListener('keydown', key); wide.removeEventListener('change', grown); document.body.classList.remove('menu-open'); if (back && back.focus) back.focus(); };
+  }, [drawer]);
   const inManage = manage.some(([k]) => k === active);
   const [open, setOpen] = useState(() => read('ad_menu_manage', '1') === '1');
   const toggle = () => { setSmall(!small); keep('ad_menu_small', small ? '' : '1'); };
@@ -18,8 +31,8 @@ export function Sidebar({ ctx, menu, manage, active, onLogout }) {
   };
   const item = ([k, Ico, t], sub) => <button key={k} className={'nav-btn' + (sub ? ' sub' : '') + (active === k ? ' active' : '')} aria-current={active === k ? 'page' : undefined} title={t} data-page={k} onClick={() => ctx.go(k)}>
     <Ico /><span>{t}</span>{k === 'requests' && ctx.pendingRequests > 0 && <b className="nav-badge">{ctx.pendingRequests}</b>}</button>;
-  return <aside className={'sidebar' + (small ? ' small' : '')}>
-    <div className="brand"><div className="brand-mark"><Boxes /></div><div><strong>AssetDesk</strong><small>Advantage Pro · Advpro</small></div></div>
+  return <>{drawer && <div className="menu-shade" onClick={onClose} />}<aside className={'sidebar' + (small ? ' small' : '') + (drawer ? ' open' : '')}>
+    <div className="brand"><div className="brand-mark"><Boxes /></div><div><strong>AssetDesk</strong><small>Advantage Pro · Advpro</small></div><button ref={closeRef} className="icon-btn menu-close" aria-label="Close the menu" onClick={onClose}><X /></button></div>
     <nav aria-label="Main menu">
       {menu.map(x => item(x))}
       {ctx.isAdmin && <><button className={'nav-btn' + (inManage && (!open || small) ? ' active' : '')} aria-expanded={open} title="Manage" data-group="manage" onClick={toggleManage}><Building2 /><span>Manage</span><ChevronRight className={'nav-arrow' + (open ? ' open' : '')} /></button>
@@ -30,7 +43,7 @@ export function Sidebar({ ctx, menu, manage, active, onLogout }) {
       <button className="nav-btn" title="Log out" onClick={onLogout}><LogOut /><span>Exit</span></button>
       <button className="nav-btn quiet collapse" title={small ? 'Expand the menu' : 'Collapse the menu'} onClick={toggle}>{small ? <PanelLeftOpen /> : <PanelLeftClose />}<span>Collapse</span></button>
     </div>
-  </aside>;
+  </aside></>;
 }
 
 function GlobalSearch({ ctx, pages }) {
@@ -63,7 +76,7 @@ function GlobalSearch({ ctx, pages }) {
   </div>;
 }
 
-export function Topbar({ ctx, pages, onLogout }) {
+export function Topbar({ ctx, pages, onLogout, drawer, onMenu }) {
   const [now, setNow] = useState(() => new Date());
   const [menu, setMenu] = useState(false);
   const ref = useRef();
@@ -76,6 +89,7 @@ export function Topbar({ ctx, pages, onLogout }) {
   }, [menu]);
   const role = ctx.isAdmin ? 'Admin' : 'Staff', n = ctx.pendingRequests;
   return <header className="topbar">
+    <button className="icon-btn menu-btn" aria-label="Open the menu" aria-expanded={drawer} onClick={onMenu}><Menu /></button>
     <GlobalSearch ctx={ctx} pages={pages} />
     <div className="top-right">
       <span className="top-info"><CalendarDays />{now.toLocaleDateString('en-GB')}</span>

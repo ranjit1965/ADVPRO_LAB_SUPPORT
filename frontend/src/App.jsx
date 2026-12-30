@@ -30,6 +30,7 @@ export function App() {
   const [page, setPage] = useState('dashboard');
   const [sel, setSel] = useState(null);
   const [modal, setModal] = useState(null);
+  const [drawer, setDrawer] = useState(false); // phones: the menu slides in from the left
   const [device, setDevice] = useState(null); // id of the device whose details popup is open
   const [toastMsg, setToastMsg] = useState({ text: '' });
   const timer = useRef();
@@ -42,12 +43,12 @@ export function App() {
   const load = () => api('GET', 'state').then(st => { setState(st); setNeedLogin(false); setError(''); })
     .catch(e => { if (e.status === 401) { setNeedLogin(true); setState(null); } else setError(e.message); });
   useEffect(() => { load(); }, []);
-  const logout = async () => { try { await api('POST', 'logout'); } catch (e) { /* ignore */ } setState(null); setNeedLogin(true); setPage('dashboard'); setModal(null); setDevice(null); };
+  const logout = async () => { try { await api('POST', 'logout'); } catch (e) { /* ignore */ } setState(null); setNeedLogin(true); setPage('dashboard'); setDrawer(false); setModal(null); setDevice(null); };
 
   const toast = (text, bad = false) => { setToastMsg({ text, bad }); clearTimeout(timer.current); timer.current = setTimeout(() => setToastMsg({ text: '' }), bad ? 6000 : 3000); };
   const ctx = {
     state, page, sel, toast,
-    go: (p, s) => { setPage(p); setSel(s ?? null); window.scrollTo(0, 0); },
+    go: (p, s) => { setDrawer(false); setPage(p); setSel(s ?? null); window.scrollTo(0, 0); },
     open: el => setModal(el),
     apply: r => { if (r && r.state) setState(r.state); },
     showDevice: id => setDevice(id),
@@ -79,9 +80,9 @@ export function App() {
   const modalEl = modal && React.cloneElement(modal, { ctx });
   const pages = ctx.isAdmin ? [...MENU, ...MANAGE, ['settings', SettingsIcon, 'Settings']] : MENU;
   return <DeviceCtx.Provider value={ctx.showDevice}><div className="app">
-    <Sidebar ctx={ctx} menu={MENU} manage={MANAGE} active={staffBlocked ? 'dashboard' : active} onLogout={logout} />
+    <Sidebar ctx={ctx} menu={MENU} manage={MANAGE} active={staffBlocked ? 'dashboard' : active} onLogout={logout} drawer={drawer} onClose={() => setDrawer(false)} />
     <div className="main">
-      <Topbar ctx={ctx} pages={pages} onLogout={logout} />
+      <Topbar ctx={ctx} pages={pages} onLogout={logout} drawer={drawer} onMenu={() => setDrawer(true)} />
       <main className="content"><section className="page active" key={page + (sel || '')}><Page ctx={ctx} /></section></main>
     </div>
     {device && <DeviceModal ctx={ctx} id={device} onClose={() => setDevice(null)} />}

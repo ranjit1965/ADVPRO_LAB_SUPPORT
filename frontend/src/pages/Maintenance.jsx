@@ -11,7 +11,7 @@ export function Maintenance({ ctx }) {
     <PageHead title="Maintenance & Warranty" text="Monitor service requests, repairs, warranty dates and equipment downtime.">
       <button className="btn primary" onClick={() => ctx.open(<MaintenanceModal ctx={ctx} />)}><Plus />Log Maintenance</button>
     </PageHead>
-    <div className="stats" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
+    <div className="stats three">
       <Stat color="orange" title="Open repair cases" icon={<Wrench />} value={stats.maintOpen} foot="Awaiting service or resolution" />
       <Stat color="blue" title="Warranty expiring soon" icon={<CalendarClock />} value={stats.warrantySoon} foot="Within the next 60 days" />
       <Stat color="green" title="Resolved cases" icon={<CircleCheck />} value={stats.maintDone} foot="Completed maintenance records" />

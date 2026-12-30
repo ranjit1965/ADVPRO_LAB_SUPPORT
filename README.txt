@@ -1,4 +1,4 @@
-ASSETDESK v4.2 — Python backend + React app (Vite)
+ASSETDESK v4.3 — Python backend + React app (Vite)
 
 RUN (no Node.js needed: the React app is already built into static/)
 1. Install Python 3.8 or newer (see requirements.txt).
@@ -18,6 +18,11 @@ LOGIN (created on first run; change them in Settings > Users & logins)
    staff / adv123     no "Manage" section (Employees, Locations, Reports, Settings), cannot delete products.
                       When staff add a product it is sent to the admin as a request (Product Requests page);
                       the product is created only when an admin approves it. Admins add products directly.
+
+SCREEN SIZES
+   The layout follows the width of the window: over 1000 px the full menu, 701-1000 px (tablet or a smaller window)
+   the icon menu, up to 700 px (phone) a menu button in the top bar. Wide lists slide sideways inside their own box.
+   The rules are the last block of frontend/src/style.css.
 
 TRASH (Assignments & Shifts > Trash tab)
    Drag products or the basket onto Trash to mark them dead (with a reason and date). The list shows how long

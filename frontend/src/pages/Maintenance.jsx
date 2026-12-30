@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, CircleCheck, Pencil, Plus, Trash2, Wrench } from 'lucide-react';
 import { enc } from '../api';
 import { MaintenanceModal } from '../components/modals';
 import { Empty, PageHead, Stat } from '../components/ui';
@@ -12,11 +12,11 @@ export function Maintenance({ ctx }) {
       <button className="btn primary" onClick={() => ctx.open(<MaintenanceModal ctx={ctx} />)}><Plus />Log Maintenance</button>
     </PageHead>
     <div className="stats" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
-      <Stat color="orange" title="Open repair cases" value={stats.maintOpen} foot="Awaiting service or resolution" />
-      <Stat color="blue" title="Warranty expiring soon" value={stats.warrantySoon} foot="Within the next 60 days" />
-      <Stat color="green" title="Resolved cases" value={stats.maintDone} foot="Completed maintenance records" />
+      <Stat color="orange" title="Open repair cases" icon={<Wrench />} value={stats.maintOpen} foot="Awaiting service or resolution" />
+      <Stat color="blue" title="Warranty expiring soon" icon={<CalendarClock />} value={stats.warrantySoon} foot="Within the next 60 days" />
+      <Stat color="green" title="Resolved cases" icon={<CircleCheck />} value={stats.maintDone} foot="Completed maintenance records" />
     </div>
-    <div className="panel"><div className="panel-head"><h3>Maintenance register</h3><small>Service and repair log</small></div>
+    <div className="panel"><div className="panel-head"><h3><Wrench />Maintenance register</h3><small>Service and repair log</small></div>
       <div className="table-wrap"><table><thead><tr><th>Asset</th><th>Issue</th><th>Reported date</th><th>Vendor / Technician</th><th>Cost</th><th>Status</th><th>Staff</th><th>Actions</th></tr></thead>
         <tbody>{db.maintenance.length ? db.maintenance.slice().reverse().map(m => { const a = db.assets.find(x => x.id === m.assetId); return <tr key={m.id}>
           <td>{a?.name || m.assetId}<small style={muted}>{m.assetId}</small></td><td>{m.issue}</td><td>{m.date}</td><td>{m.vendor || '—'}</td><td>{money(m.cost)}</td>

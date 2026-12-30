@@ -1,4 +1,4 @@
-ASSETDESK v4.0 — Python backend + React app (Vite)
+ASSETDESK v4.1 — Python backend + React app (Vite)
 
 RUN (no Node.js needed: the React app is already built into static/)
 1. Install Python 3.8 or newer (see requirements.txt).
@@ -127,6 +127,7 @@ frontend/                React source code (Vite project):
   src/App.jsx            App shell: login check, sidebar menu, pages, basket, modals.
   src/api.js             Calls to the Python backend (/api/...).
   src/utils.js           Shared helpers (money, dates, icons, drag & drop, dead-stock maths).
+  src/components/shell.jsx  Left menu, top bar and the search over products, employees and locations.
   src/validate.js        Field checks used by the forms.
   src/style.css          Styling.
   src/components/        ui.jsx (buttons, tags, modal, form fields), modals.jsx (all forms),

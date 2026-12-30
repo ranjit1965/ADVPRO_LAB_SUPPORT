@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, Boxes, CircleCheck, PcCase, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Boxes, CircleCheck, History as HistoryIcon, PcCase, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { enc } from '../api';
 import { DeviceTable, History } from '../components/devices';
 import { AssignModal, ProductModal, SystemModal, locationModal } from '../components/modals';
@@ -25,14 +25,14 @@ export function LocationDetail({ ctx }) {
       <Stat color="red" title="Needs attention" icon={<TriangleAlert />} value={n('Repair')} foot="Under repair" />
       <Stat color="orange" title="Systems" icon={<PcCase />} value={sys.length} foot="Complete computer builds" />
     </div>
-    <div className="panel"><div className="panel-head"><h3>Systems</h3><button className="btn primary" onClick={() => ctx.open(<SystemModal ctx={ctx} location={loc} />)}><Plus />Add system</button></div>
+    <div className="panel"><div className="panel-head"><h3><PcCase />Systems</h3><button className="btn primary" onClick={() => ctx.open(<SystemModal ctx={ctx} location={loc} />)}><Plus />Add system</button></div>
       {sys.length ? <div className="sys-grid">{sys.map(s => { const comps = s.assetIds.map(id => db.assets.find(a => a.id === id)).filter(a => a && a.location === loc), bad = comps.some(a => a.status === 'Repair' || a.condition === 'Not Working');
         return <div className="sys-card" key={s.id}><div className="sys-head"><div><strong>{s.name}</strong><small>{s.id} · {comps.length} component{comps.length === 1 ? '' : 's'}</small></div>
           <div className="row-actions">{bad && <span className="tag repair">Needs attention</span>}<button className="icon-btn" title="Edit system" onClick={() => ctx.open(<SystemModal ctx={ctx} location={loc} id={s.id} />)}><Pencil /></button><button className="icon-btn" title="Delete system" onClick={() => delSys(s)}><Trash2 /></button></div></div>
           <div className="sys-sum">{comps.map(a => a.category).join(' + ') || 'No components yet'}</div>
           {comps.map(a => <div className="sys-item" key={a.id}><span className="asset-icon">{iconFor(a.category)}</span><div><strong><DeviceLink a={a} /></strong><small>{a.category} · {a.id} · SN {a.serial || '—'}</small></div><StatusTag s={a.status} /><CondTag c={a.condition} /><button className="btn" onClick={() => ctx.open(<ProductModal ctx={ctx} id={a.id} />)}><Pencil />Edit</button></div>)}</div>; })}</div>
         : <div className="empty">No systems yet. Add one to group a monitor, CPU, keyboard, mouse and other parts into a single build.</div>}</div>
-    <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3>Registered hardware</h3><small>{devs.length} device{devs.length === 1 ? '' : 's'}</small></div><DeviceTable ctx={ctx} list={devs} withSys /></div>
-    <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3>Device movement &amp; assignment history</h3><small>Everything that moved in, out or within {loc}</small></div><div className="panel-body"><History ctx={ctx} list={hist} /></div></div>
+    <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3><Boxes />Registered hardware</h3><small>{devs.length} device{devs.length === 1 ? '' : 's'}</small></div><DeviceTable ctx={ctx} list={devs} withSys /></div>
+    <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3><HistoryIcon />Device movement &amp; assignment history</h3><small>Everything that moved in, out or within {loc}</small></div><div className="panel-body"><History ctx={ctx} list={hist} /></div></div>
   </>;
 }

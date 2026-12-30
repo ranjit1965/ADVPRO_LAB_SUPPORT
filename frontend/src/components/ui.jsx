@@ -62,7 +62,7 @@ export function PageHead({ title, text, children }) {
 }
 
 export function Stat({ color, title, icon, value, foot }) {
-  return <div className={'stat ' + color}><div className="stat-top">{title} {icon && <span className="stat-icon">{icon}</span>}</div><div className="stat-num">{value}</div><div className="stat-foot">{foot}</div></div>;
+  return <div className={'stat ' + color}>{icon && <span className="stat-icon">{icon}</span>}<div><div className="stat-top">{title}</div><div className="stat-num">{value}</div><div className="stat-foot">{foot}</div></div></div>;
 }
 
 export function CatOptions({ db }) {

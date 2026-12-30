@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeftRight, MapPin, Plus } from 'lucide-react';
+import { ArrowLeftRight, History as HistoryIcon, MapPin, Plus } from 'lucide-react';
 import { Basket, Chip, DropZone, LabSystems } from '../components/dragdrop';
 import { AssignModal } from '../components/modals';
 import { TrashTab } from '../components/trash';
@@ -47,7 +47,7 @@ export function Assignments({ ctx }) {
           <div className="drop-card-body">{d.length ? d.map(a => <Chip key={a.id} a={a} ctx={ctx} />) : <div className="drop-hint">Drop products here to move them in</div>}</div>
         </DropZone>; })}{!db.labs.length && <div className="empty">No locations yet. Add them on the Locations page.</div>}</div>}
     </div>
-    <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3>Movement history</h3><small>Transfers and returns</small></div><div className="panel-body">
+    <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3><HistoryIcon />Movement history</h3><small>Transfers and returns</small></div><div className="panel-body">
       <div className="history-list">{db.movements.length ? db.movements.slice().reverse().slice(0, 50).map((m, i) => <div className="history-item" key={i}><div className="history-dot" /><div><strong>{m.action} · {m.assetId}</strong><p>{m.from || '—'} → {m.to || '—'}{m.notes ? ' · ' + m.notes : ''}</p><p>{m.date} <By name={m.by} /></p></div></div>) : <div className="empty">No movement history.</div>}</div></div></div>
     <Basket ctx={ctx} />
   </>;

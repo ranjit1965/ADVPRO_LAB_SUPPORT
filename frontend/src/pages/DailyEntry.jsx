@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Briefcase, Building2, Clock, Eraser, GraduationCap, House, List, LogOut, Pencil, Printer, Save, Trash2 } from 'lucide-react';
+import { Briefcase, Building2, ClipboardList, Clock, Eraser, GraduationCap, House, List, ListChecks, LogOut, Pencil, Printer, Save, Trash2 } from 'lucide-react';
 import { enc } from '../api';
 import { Modal, PageHead } from '../components/ui';
 import { useCheck, whole } from '../validate';
@@ -164,7 +164,7 @@ export function DailyEntry({ ctx }) {
     </div>}
 
     <div className="panel de-day print-area">
-      <div className="panel-head"><div><h3>Entries for the day</h3><small>{uname} · {date} · {dayEntries.length} entr{dayEntries.length === 1 ? 'y' : 'ies'} · {hm(total)} worked</small></div>
+      <div className="panel-head"><div><h3><ClipboardList />Entries for the day</h3><small>{uname} · {date} · {dayEntries.length} entr{dayEntries.length === 1 ? 'y' : 'ies'} · {hm(total)} worked</small></div>
         <div className="row-actions"><small className="de-hint">Select a row, then click Edit</small><button className="btn" disabled={!sel || !acts.includes((dayEntries.find(e => e.id === sel) || {}).activity)} onClick={() => startEdit(dayEntries.find(e => e.id === sel))}><Pencil />Edit</button></div></div>
       <div className="table-wrap"><table><thead><tr><th>Time from</th><th>Time to</th><th>Duration</th><th>Activity</th><th>Worked at</th><th>Details</th></tr></thead>
         <tbody>{dayEntries.length ? dayEntries.map(e => <tr key={e.id} className={'de-row' + (sel === e.id ? ' sel' : '')} onClick={() => setSel(e.id)} onDoubleClick={() => acts.includes(e.activity) && startEdit(e)}>
@@ -203,7 +203,7 @@ export function DropdownPanel({ ctx }) {
     const e = !values.length ? 'Enter at least one value' : values.some(v => v.length > 80) ? 'Each value can have at most 80 characters' : '';
     setErr(e); if (!e) ctx.run('PUT', 'dropdowns/' + key, { values });
   };
-  return <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3>Dropdown values (Daily Entry)</h3><small>One value per line</small></div><div className="panel-body">
+  return <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3><ListChecks />Dropdown values (Daily Entry)</h3><small>One value per line</small></div><div className="panel-body">
     <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}><select className="field" value={key} onChange={e => setKey(e.target.value)}>{Object.keys(DD_LABELS).map(k => <option key={k} value={k}>{DD_LABELS[k]} ({(dd[k] || []).length})</option>)}</select>
       <button className="btn primary" onClick={save}>Save list</button></div>
     <textarea className={'field' + (err ? ' bad' : '')} rows={8} style={{ width: '100%' }} value={text} onChange={e => setText(e.target.value)} />{err && <small className="f-err">{err}</small>}

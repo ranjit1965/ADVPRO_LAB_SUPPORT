@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, Pencil } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Boxes, History as HistoryIcon, Pencil } from 'lucide-react';
 import { DeviceTable, History } from '../components/devices';
 import { AssignModal, EmployeeModal } from '../components/modals';
 import { PageHead } from '../components/ui';
@@ -15,7 +15,7 @@ export function EmployeeDetail({ ctx }) {
       <button className="btn" onClick={() => ctx.open(<EmployeeModal ctx={ctx} id={p.id} />)}><Pencil />Edit employee</button>
       <button className="btn primary" onClick={() => ctx.open(<AssignModal ctx={ctx} person={p.name} />)}><ArrowLeftRight />Assign device</button>
     </PageHead>
-    <div className="panel"><div className="panel-head"><h3>Assigned devices</h3><small>{devs.length} device{devs.length === 1 ? '' : 's'}</small></div><DeviceTable ctx={ctx} list={devs} /></div>
-    <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3>Assignment &amp; movement history</h3><small>Assignments, returns and transfers for {p.name}</small></div><div className="panel-body"><History ctx={ctx} list={hist} /></div></div>
+    <div className="panel"><div className="panel-head"><h3><Boxes />Assigned devices</h3><small>{devs.length} device{devs.length === 1 ? '' : 's'}</small></div><DeviceTable ctx={ctx} list={devs} /></div>
+    <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3><HistoryIcon />Assignment &amp; movement history</h3><small>Assignments, returns and transfers for {p.name}</small></div><div className="panel-body"><History ctx={ctx} list={hist} /></div></div>
   </>;
 }

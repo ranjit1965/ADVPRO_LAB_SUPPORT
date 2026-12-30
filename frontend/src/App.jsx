@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeftRight, ArrowUpDown, Boxes, CircleAlert, CircleCheck, ClipboardList, Database, FileText, LayoutDashboard, LogOut, Mail, MapPin, Settings as SettingsIcon, User, Users, Wrench } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpDown, Boxes, CircleAlert, CircleCheck, ClipboardList, FileText, LayoutDashboard, Mail, MapPin, Settings as SettingsIcon, Users, Wrench } from 'lucide-react';
 import { api } from './api';
 import { Assignments } from './pages/Assignments';
 import { DailyEntry } from './pages/DailyEntry';
@@ -16,12 +16,11 @@ import { Requests } from './pages/Requests';
 import { Settings } from './pages/Settings';
 import { Transactions } from './pages/Transactions';
 import { DeviceModal } from './components/devices';
+import { Sidebar, Topbar } from './components/shell';
 import { DeviceCtx } from './components/ui';
 
-export const NAV = [['Workspace', [['dashboard', LayoutDashboard, 'Dashboard'], ['maintenance', Wrench, 'Maintenance'], ['assets', Boxes, 'Inventory'], ['transactions', ArrowUpDown, 'Stock Transactions'], ['assignments', ArrowLeftRight, 'Assignments & Shifts'], ['requests', Mail, 'Product Requests'], ['daily', ClipboardList, 'Daily Entry']]],
-  ['Manage', [['people', Users, 'Employees'], ['labs', MapPin, 'Locations'], ['reports', FileText, 'Reports'], ['settings', SettingsIcon, 'Settings']]]];
-
-export const CRUMB = { daily: 'Daily Activity Entry', dashboard: 'Dashboard', assets: 'Inventory', assignments: 'Assignments & Shifts', transactions: 'Stock Transactions', maintenance: 'Maintenance', people: 'Employees', labs: 'Locations', employee: 'Employee details', location: 'Location details', requests: 'Product Requests', reports: 'Reports', settings: 'Settings' };
+const MENU = [['dashboard', LayoutDashboard, 'Dashboard'], ['daily', ClipboardList, 'Daily Entry'], ['assets', Boxes, 'Inventory'], ['maintenance', Wrench, 'Maintenance'], ['transactions', ArrowUpDown, 'Stock Transactions'], ['assignments', ArrowLeftRight, 'Assignments & Shifts'], ['requests', Mail, 'Product Requests']];
+const MANAGE = [['people', Users, 'Employees'], ['labs', MapPin, 'Locations'], ['reports', FileText, 'Reports']];
 
 export const PAGES = { daily: DailyEntry, dashboard: Dashboard, assets: Inventory, maintenance: Maintenance, transactions: Transactions, assignments: Assignments, requests: Requests, people: Employees, employee: EmployeeDetail, labs: Locations, location: LocationDetail, reports: Reports, settings: Settings };
 
@@ -78,22 +77,13 @@ export function App() {
   const active = page === 'employee' ? 'people' : page === 'location' ? 'labs' : page;
   // re-bind modal ctx to the latest state so open dialogs see fresh data
   const modalEl = modal && React.cloneElement(modal, { ctx });
-  const go = NAV.filter(([label]) => ctx.isAdmin || label !== 'Manage');
+  const pages = ctx.isAdmin ? [...MENU, ...MANAGE, ['settings', SettingsIcon, 'Settings']] : MENU;
   return <DeviceCtx.Provider value={ctx.showDevice}><div className="app">
-    <header className="titlebar">
-      <div className="brand"><div className="brand-mark"><Boxes /></div><strong>AssetDesk</strong><span className="crumb">{staffBlocked ? 'Dashboard' : CRUMB[page]}</span></div>
-      <div className="top-right"><span className="today">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span>
-        <span className="profile"><User />{ctx.me.name}<small>{ctx.isAdmin ? 'Admin' : 'Staff'}</small></span>
-        <button className="title-btn" onClick={logout}><LogOut />Log out</button></div>
-    </header>
-    <div className="workarea">
-      <nav className="sidebar" aria-label="Main menu">
-        {go.map(([label, items]) => <React.Fragment key={label}><div className="nav-label">{label}</div>
-          {items.map(([k, Ico, t]) => <button key={k} className={'nav-btn' + (active === k ? ' active' : '')} aria-current={active === k ? 'page' : undefined} title={t} data-page={k} onClick={() => ctx.go(k)}><Ico /><span>{t}</span>{k === 'requests' && ctx.pendingRequests > 0 && <b className="nav-badge">{ctx.pendingRequests}</b>}</button>)}</React.Fragment>)}
-      </nav>
+    <Sidebar ctx={ctx} menu={MENU} manage={MANAGE} active={staffBlocked ? 'dashboard' : active} onLogout={logout} />
+    <div className="main">
+      <Topbar ctx={ctx} pages={pages} onLogout={logout} />
       <main className="content"><section className="page active" key={page + (sel || '')}><Page ctx={ctx} /></section></main>
     </div>
-    <footer className="statusbar"><span><Database />{state.storage || 'Local files'}</span><span>{state.db.assets.length} products</span><span className="status-gap" /><span>User: {ctx.me.username}</span><span>AssetDesk 4.0</span></footer>
     {device && <DeviceModal ctx={ctx} id={device} onClose={() => setDevice(null)} />}
     {modalEl}
     <div className={'toast' + (toastMsg.text ? ' show' : '') + (toastMsg.bad ? ' bad' : '')} role="status">{toastMsg.bad ? <CircleAlert /> : <CircleCheck />}{toastMsg.text}</div>

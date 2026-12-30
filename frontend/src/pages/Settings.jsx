@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { ArrowUpDown, Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { ArrowUpDown, DatabaseBackup, Download, Pencil, Plus, Tags, Trash2, Upload, UserCog } from 'lucide-react';
 import { api, enc } from '../api';
 import { NameModal, UserModal, WipeModal } from '../components/modals';
 import { MultiSelect, PageHead } from '../components/ui';
@@ -24,14 +24,14 @@ export function Settings({ ctx }) {
   return <>
     <PageHead title="Settings & Data" text="Configure categories (they feed the Product type list) and protect or reset your inventory data." />
     <div className="grid-two">
-      <div className="panel"><div className="panel-head"><h3>Categories</h3><small>Assets are complete devices; components are parts and accessories</small></div><div className="panel-body">
+      <div className="panel"><div className="panel-head"><h3><Tags />Categories</h3><small>Assets are complete devices; components are parts and accessories</small></div><div className="panel-body">
         {['Asset', 'Component'].map(t => <div key={t}><div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--muted)', margin: (t === 'Asset' ? 0 : 16) + 'px 0 4px' }}>{t === 'Asset' ? 'Assets' : 'Components'}</div>
           {db.categories.filter(c => ct(c) === t).map(c => <div key={c} style={row}><span>{iconFor(c)} {c} <small style={{ color: 'var(--muted)' }}>{db.assets.filter(a => a.category === c).length}</small></span>
             <span className="row-actions"><button className="icon-btn" title={'Move to ' + (t === 'Asset' ? 'Components' : 'Assets')} onClick={() => ctx.run('POST', 'categories/' + enc(c) + '/toggle')}><ArrowUpDown /></button><button className="icon-btn" onClick={() => edit(c)}><Pencil /></button><button className="icon-btn" onClick={() => remove(c)}><Trash2 /></button></span></div>)}</div>)}
         <div style={{ display: 'flex', gap: 7, marginTop: 14 }}><input className={'field' + (tried && catErr ? ' bad' : '')} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Tablet" style={{ flex: 1 }} />
           <select className="field" value={type} onChange={e => setType(e.target.value)} style={{ width: 'auto' }}><option>Asset</option><option>Component</option></select><button className="btn primary" onClick={add}>Add</button></div>{tried && catErr && <small className="f-err">{catErr}</small>}
       </div></div>
-      <div className="panel"><div className="panel-head"><h3>Data backup</h3><small>Python server storage</small></div><div className="panel-body">
+      <div className="panel"><div className="panel-head"><h3><DatabaseBackup />Data backup</h3><small>Python server storage</small></div><div className="panel-body">
         <p style={{ color: 'var(--muted)', fontSize: 12, lineHeight: 1.6 }}>Your data is saved in <b>{ctx.state.storage === 'MongoDB Atlas' ? 'MongoDB Atlas' : 'data/data.json'}</b>. Download a backup regularly.</p>
         <div className="actions"><a className="btn primary" href="/api/backup"><Download />Download Backup</a><button className="btn" onClick={() => fileRef.current.click()}><Upload />Restore Backup</button><input ref={fileRef} type="file" accept=".json" hidden onChange={restore} /></div>
         <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '20px 0' }} /><button className="btn danger" onClick={reset}>Reset demo data</button>
@@ -53,7 +53,7 @@ export function UsersPanel({ ctx }) {
   const [users, setUsers] = useState([]);
   useEffect(() => { api('GET', 'users').then(r => setUsers(r.users)).catch(e => ctx.toast(e.message, true)); }, []);
   const del = async u => { if (!confirm('Delete user ' + u.username + '?')) return; try { const r = await api('DELETE', 'users/' + enc(u.username)); setUsers(r.users); ctx.toast(r.message); } catch (e) { ctx.toast(e.message, true); } };
-  return <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3>Users &amp; logins</h3><button className="btn primary" onClick={() => ctx.open(<UserModal ctx={ctx} onDone={setUsers} />)}><Plus />Add user</button></div>
+  return <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3><UserCog />Users &amp; logins</h3><button className="btn primary" onClick={() => ctx.open(<UserModal ctx={ctx} onDone={setUsers} />)}><Plus />Add user</button></div>
     <div className="table-wrap"><table><thead><tr><th>Username</th><th>Name (shown in logs)</th><th>Role</th><th>Actions</th></tr></thead>
       <tbody>{users.map(u => <tr key={u.username}><td>{u.username}{u.username === ctx.me.username && <small style={muted}>you</small>}</td><td>{u.name}</td><td><span className={'tag ' + (u.role === 'admin' ? 'assigned' : 'available')}>{u.role === 'admin' ? 'Admin' : 'Staff'}</span></td>
         <td><button className="icon-btn" title="Edit / reset password" onClick={() => ctx.open(<UserModal ctx={ctx} user={u} onDone={setUsers} />)}><Pencil /></button>{' '}{u.username !== ctx.me.username && <button className="icon-btn" title="Delete" onClick={() => del(u)}><Trash2 /></button>}</td></tr>)}</tbody></table></div></div>;

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ArrowLeftRight, Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { enc } from '../api';
 import { AssignBtn } from '../components/devices';
 import { Storage } from '../components/storage';
@@ -18,10 +19,10 @@ export function Inventory({ ctx }) {
     ...(used.length ? [{ hdr: 'Assigned / in use, repair or dead', n: used.length, cls: 'used' }] : []), ...used];
   const del = x => { if (confirm('Delete this product? This cannot be undone.')) ctx.run('DELETE', 'products/' + enc(x.id)); };
   return <>
-    <PageHead eyebrow="Hardware register" title="Inventory Register" text="All products: not assigned (waiting in Inventory) on top, assigned / in use below. Newest first in each group.">
-      {ctx.isAdmin && <a className="btn" href="/api/reports/assets.xlsx">⇩ Export Excel</a>}<button className="btn" onClick={() => ctx.open(<ImportModal ctx={ctx} />)}>⤒ Import Excel / JSON</button><button className="btn primary" onClick={() => ctx.open(<ProductModal ctx={ctx} />)}>＋ Add Product</button>
+    <PageHead title="Inventory Register" text="All products: not assigned (waiting in Inventory) on top, assigned / in use below. Newest first in each group.">
+      {ctx.isAdmin && <a className="btn" href="/api/reports/assets.xlsx"><Download />Export Excel</a>}<button className="btn" onClick={() => ctx.open(<ImportModal ctx={ctx} />)}><Upload />Import Excel / JSON</button><button className="btn primary" onClick={() => ctx.open(<ProductModal ctx={ctx} />)}><Plus />Add Product</button>
     </PageHead>
-    <div className="seg inv-views">{[['products', '▣ Products (' + db.assets.length + ')'], ['storage', '🗄 Cupboards & shelves (' + (db.storage || []).filter(x => x.kind === 'cupboard').length + ')']].map(([k, t]) =>
+    <div className="seg inv-views">{[['products', 'Products (' + db.assets.length + ')'], ['storage', 'Cupboards & shelves (' + (db.storage || []).filter(x => x.kind === 'cupboard').length + ')']].map(([k, t]) =>
       <button key={k} type="button" className={'seg-btn' + (view === k ? ' active' : '')} onClick={() => pickView(k)}>{t}</button>)}</div>
     {view === 'storage' ? <Storage ctx={ctx} /> : <div className="panel"><div className="toolbar"><div className="filters">
       <div className="search"><input placeholder="Search name, ID, serial..." value={q} onChange={e => setQ(e.target.value)} /></div>
@@ -33,7 +34,7 @@ export function Inventory({ ctx }) {
       <div className="table-wrap"><table><thead><tr><th>Item details</th><th>ID</th><th>Serial number</th><th>Category</th><th>Location</th><th>Assigned to</th><th>Status</th><th>Condition</th><th>Actions</th><th>Invoice</th></tr></thead>
         <tbody>{list.length ? ordered.map(x => x.hdr ? <tr key={x.hdr} className={'grp-row ' + x.cls}><td colSpan={10}>{x.hdr} <span>{x.n}</span></td></tr> : <tr key={x.id}><td><AssetName a={x} sep=" · " /></td><td>{x.id}{x.addedBy && <small style={muted}>added by {x.addedBy}</small>}</td><td>{x.serial || '—'}</td><td>{x.category}<small style={muted}>{ct(x.category)}</small></td><td>{x.location}</td><td>{x.employee || '—'}</td><td><StatusTag s={x.status} /></td>
           <td>{['Repair', 'Dead'].includes(x.status) ? <CondTag c={x.condition} /> : <Switch on={x.condition !== 'Not Working'} onChange={on => ctx.run('POST', 'products/' + enc(x.id) + '/condition', { condition: on ? 'Working' : 'Not Working' })} />}</td>
-          <td><div className="row-actions"><AssignBtn a={x} ctx={ctx} /><button className="icon-btn" title="Edit" onClick={() => ctx.open(<ProductModal ctx={ctx} id={x.id} />)}>✎</button><button className="icon-btn" title="Assign / shift" onClick={() => ctx.open(<AssignModal ctx={ctx} id={x.id} />)}>⇄</button>{ctx.isAdmin && <button className="icon-btn" title="Delete" onClick={() => del(x)}>×</button>}</div></td>
+          <td><div className="row-actions"><AssignBtn a={x} ctx={ctx} /><button className="icon-btn" title="Edit" onClick={() => ctx.open(<ProductModal ctx={ctx} id={x.id} />)}><Pencil /></button><button className="icon-btn" title="Assign / shift" onClick={() => ctx.open(<AssignModal ctx={ctx} id={x.id} />)}><ArrowLeftRight /></button>{ctx.isAdmin && <button className="icon-btn" title="Delete" onClick={() => del(x)}><Trash2 /></button>}</div></td>
           <td>{x.invoiceFile ? <FileLink f={x.invoiceFile} /> : <span style={{ color: 'var(--muted)' }}>—</span>}</td></tr>)
           : <Empty cols={10} text="No matching items found." />}</tbody></table></div></div>}
   </>;

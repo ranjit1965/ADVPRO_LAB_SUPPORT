@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Download, X } from 'lucide-react';
 import { api } from '../api';
 import { Empty, FileLink, PageHead } from '../components/ui';
 import { money } from '../utils';
@@ -8,7 +9,7 @@ const txt = v => (v && typeof v === 'object' ? v.name || '' : String(v ?? ''));
 
 function show(v, type) {
   if (v === '' || v === null || v === undefined) return '';
-  if (type === 'file') return <FileLink f={v} label="👁 View" />;
+  if (type === 'file') return <FileLink f={v} label="View" />;
   if (type === 'image') return <FileLink f={v} thumb className="rep-thumb" />;
   if (type === 'money') return money(v);
   if (type === 'pct') return v + '%';
@@ -30,8 +31,8 @@ export function Reports({ ctx }) {
   const [q, setQ] = useState('');
   const version = ctx.state.stats ? JSON.stringify(ctx.state.stats) : ''; // reload the report when the data changes
 
-  useEffect(() => { api('GET', 'reports').then(d => setList(d.reports)).catch(e => ctx.toast(e.message)); }, [version]);
-  useEffect(() => { api('GET', 'reports/' + name).then(setRep).catch(e => ctx.toast(e.message)); }, [name, version]);
+  useEffect(() => { api('GET', 'reports').then(d => setList(d.reports)).catch(e => ctx.toast(e.message, true)); }, [version]);
+  useEffect(() => { api('GET', 'reports/' + name).then(setRep).catch(e => ctx.toast(e.message, true)); }, [name, version]);
 
   const [flt, setFlt] = useState({}); // column key -> value
   const [range, setRange] = useState({ col: '', from: '', to: '' });
@@ -53,6 +54,7 @@ export function Reports({ ctx }) {
       && (di < 0 || ((!range.from || (r[di] && String(r[di]).slice(0, 10) >= range.from)) && (!range.to || (r[di] && String(r[di]).slice(0, 10) <= range.to))))
       && (!t || r.some(v => txt(v).toLowerCase().includes(t))));
   }, [rep, q, flt, range, dcol]);
+  const badRange = range.from && range.to && range.from > range.to;
   const active = Object.values(flt).some(Boolean) || range.from || range.to || q;
   const clear = () => { setFlt({}); setRange({ col: '', from: '', to: '' }); setQ(''); };
   // the Excel export gets the same filters, so the file matches the screen
@@ -66,13 +68,13 @@ export function Reports({ ctx }) {
   const isNum = c => ['money', 'number', 'pct'].includes(c.type);
 
   return <>
-    <PageHead eyebrow="Insights" title="Reports" text="Open any report on screen, search it, and export it to Excel (.xlsx).">
-      <a className="btn primary" href="/api/reports/all.xlsx">⇩ Export all to Excel</a>
+    <PageHead title="Reports" text="Open any report on screen, search it, and export it to Excel (.xlsx).">
+      <a className="btn primary" href="/api/reports/all.xlsx"><Download />Export all to Excel</a>
     </PageHead>
     <div className="report-grid report-pick">{MAIN.map(k => list.find(r => r.name === k)).filter(Boolean).map(r => <button type="button" key={r.name}
       className={'report-card' + (r.name === name ? ' active' : '')} onClick={() => pick(r.name)}>
       <h3>{r.title}<span>{r.count}</span></h3><p>{r.description}</p>
-      <em>{r.name === name ? '✓ Showing below' : 'View report ›'}</em></button>)}</div>
+      <em>{r.name === name ? 'Showing below' : 'View report'}</em></button>)}</div>
     <div className="report-more"><small>More reports:</small>{list.filter(r => !MAIN.includes(r.name)).map(r => <button type="button" key={r.name}
       className={'chip-btn' + (r.name === name ? ' active' : '')} onClick={() => pick(r.name)}>{r.title} <span>{r.count}</span></button>)}</div>
     <div className="panel" style={{ marginTop: 16 }}>
@@ -80,7 +82,7 @@ export function Reports({ ctx }) {
         <div><h3>{rep.title}</h3><p>{rep.description}</p></div>
         <div className="report-actions">
           <div className="search"><input placeholder="Search this report..." value={q} onChange={e => setQ(e.target.value)} /></div>
-          <a className="btn primary" href={exportUrl}>⇩ Export to Excel{active ? ' (filtered)' : ''}</a>
+          <a className="btn primary" href={exportUrl}><Download />Export to Excel{active ? ' (filtered)' : ''}</a>
         </div>
       </div>}
       {rep && (filterCols.length > 0 || dateCols.length > 0) && <div className="report-filters">
@@ -90,8 +92,8 @@ export function Reports({ ctx }) {
         {dateCols.length > 0 && <span className="date-range">
           {dateCols.length > 1 ? <select value={dcol} onChange={e => setRange(o => ({ ...o, col: e.target.value }))}>{dateCols.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select> : <span>{dateCols[0].label}</span>}
           <input type="date" value={range.from} onChange={e => setRange(o => ({ ...o, from: e.target.value }))} title="From" /> to
-          <input type="date" value={range.to} onChange={e => setRange(o => ({ ...o, to: e.target.value }))} title="To" /></span>}
-        {active && <button type="button" className="btn" onClick={clear}>✕ Clear filters</button>}
+          <input type="date" value={range.to} onChange={e => setRange(o => ({ ...o, to: e.target.value }))} title="To" className={badRange ? 'bad' : ''} />{badRange && <small className="f-err">The To date is before the From date</small>}</span>}
+        {active && <button type="button" className="btn" onClick={clear}><X />Clear filters</button>}
       </div>}
       <div className="table-wrap report-table"><table>
         {rep && <thead><tr>{rep.columns.map(c => <th key={c.key} className={isNum(c) ? 'num' : ''}>{c.label}</th>)}</tr></thead>}

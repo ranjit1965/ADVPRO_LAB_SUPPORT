@@ -1,12 +1,19 @@
+import { createElement } from 'react';
+import { BatteryCharging, Cable, Camera, Cpu, Fan, Fingerprint, HardDrive, Headphones, Keyboard, Laptop, MemoryStick, Mic, Monitor, Mouse, Network, Package,
+  PcCase, Printer, Projector, Router, ScanLine, Server, Tv, Usb, Volume2 } from 'lucide-react';
+
 export const STATUSES = ['Available', 'Live', 'Assigned', 'Repair', 'Dead'];
 
-export const ICONS = { Laptop: '💻', 'Desktop Computer': '🖥️', Server: '🗄️', Monitor: '🖥️', Printer: '🖨️', Scanner: '📠', Projector: '📽️', 'Network Switch': '🌐', Router: '📡', 'UPS (Power Backup)': '🔋', 'Smart TV': '📺', 'Biometric Device': '☝️', Keyboard: '⌨️', Mouse: '🖱️', RAM: '💾', SSD: '💽', HDD: '💽', CPU: '🔲', Webcam: '📷', Microphone: '🎙️', Headset: '🎧', Speakers: '🔊', 'Laptop Battery': '🔋', 'CMOS Battery': '🔋', 'Adapter / Charger': '🔌', 'USB Hub': '🔌', 'Docking Station': '🔌', 'Memory Card': '💾', 'Cooling Fan': '🌀', 'Processor Cooler': '🌀' };
+export const ICONS = { Laptop, 'Desktop Computer': PcCase, Server, Monitor, Printer, Scanner: ScanLine, Projector, 'Network Switch': Network, Router,
+  'UPS (Power Backup)': BatteryCharging, 'Smart TV': Tv, 'Biometric Device': Fingerprint, Keyboard, Mouse, RAM: MemoryStick, SSD: HardDrive, HDD: HardDrive, CPU: Cpu,
+  Webcam: Camera, Microphone: Mic, Headset: Headphones, Speakers: Volume2, 'Laptop Battery': BatteryCharging, 'CMOS Battery': BatteryCharging,
+  'Adapter / Charger': Cable, 'USB Hub': Usb, 'Docking Station': Usb, 'Memory Card': MemoryStick, 'Cooling Fan': Fan, 'Processor Cooler': Fan };
 
-export const iconFor = c => ICONS[c] || '🔧';
+export const iconFor = c => createElement(ICONS[c] || Package);
 
 export const money = v => '₹' + Number(v || 0).toLocaleString('en-IN');
 
-export const muted = { display: 'block', color: '#98a3b3', marginTop: 3 };
+export const muted = { display: 'block', color: 'var(--muted)', marginTop: 2 };
 
 export function daysTo(d) { if (!d) return null; const t = new Date(); t.setHours(0, 0, 0, 0); return Math.round((new Date(d + 'T00:00:00') - t) / 86400000); }
 

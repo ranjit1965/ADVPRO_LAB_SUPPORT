@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Check, Plus } from 'lucide-react';
 import { enc } from '../api';
 import { NameModal, ProductModal } from '../components/modals';
 import { Empty, FileLink, PageHead } from '../components/ui';
@@ -9,11 +10,11 @@ export function Requests({ ctx }) {
   const [show, setShow] = useState('Pending');
   const mine = ctx.isAdmin ? db.requests : db.requests.filter(r => r.requestedBy === ctx.me.name);
   const list = mine.filter(r => !show || r.status === show).slice().reverse();
-  const reject = r => ctx.open(<NameModal ctx={ctx} title={'Reject ' + r.id + '?'} label="Reason (optional, shown to the staff member)" value="" onSave={v => ctx.run('POST', 'requests/' + enc(r.id) + '/reject', { note: v })} />);
+  const reject = r => ctx.open(<NameModal ctx={ctx} title={'Reject ' + r.id + '?'} label="Reason (shown to the staff member) *" max={300} value="" onSave={v => ctx.run('POST', 'requests/' + enc(r.id) + '/reject', { note: v })} />);
   const tag = st => <span className={'tag ' + ({ Pending: 'repair', Approved: 'available', Rejected: 'low', Cancelled: 'retired' }[st] || 'retired')}>{st}</span>;
   return <>
-    <PageHead eyebrow="Approvals" title="Product Requests" text={ctx.isAdmin ? 'Products added by staff wait here until you approve or reject them.' : 'Products you asked to add. An admin approves or rejects each request.'}>
-      <button className="btn primary" onClick={() => ctx.open(<ProductModal ctx={ctx} />)}>{ctx.isAdmin ? '＋ Add Product' : '＋ Request product'}</button>
+    <PageHead title="Product Requests" text={ctx.isAdmin ? 'Products added by staff wait here until you approve or reject them.' : 'Products you asked to add. An admin approves or rejects each request.'}>
+      <button className="btn primary" onClick={() => ctx.open(<ProductModal ctx={ctx} />)}><Plus />{ctx.isAdmin ? 'Add Product' : 'Request product'}</button>
     </PageHead>
     <div className="panel">
       <div className="tabs">{['Pending', 'Approved', 'Rejected', 'Cancelled', ''].map(k => <button key={k || 'all'} className={'tab ' + (show === k ? 'active' : '')} onClick={() => setShow(k)}>{k || 'All'}<span>{mine.filter(r => !k || r.status === k).length}</span></button>)}</div>
@@ -25,7 +26,7 @@ export function Requests({ ctx }) {
             <td>{r.requestedBy}</td><td>{tag(r.status)}</td>
             <td style={{ whiteSpace: 'normal', maxWidth: 260 }}>{r.decidedBy ? <>{r.status} by <b>{r.decidedBy}</b> · {r.decidedOn}</> : '—'}{r.result && <small style={muted}>Added: {r.result}</small>}{r.note && <small style={muted}>“{r.note}”</small>}</td>
             <td>{r.status === 'Pending' && <div className="row-actions">
-              {ctx.isAdmin && <><button className="btn primary" style={{ padding: '5px 11px' }} onClick={() => ctx.run('POST', 'requests/' + enc(r.id) + '/approve')}>✓ Approve</button><button className="btn danger" style={{ padding: '5px 11px' }} onClick={() => reject(r)}>Reject</button></>}
+              {ctx.isAdmin && <><button className="btn primary" style={{ padding: '5px 11px' }} onClick={() => ctx.run('POST', 'requests/' + enc(r.id) + '/approve')}><Check />Approve</button><button className="btn danger" style={{ padding: '5px 11px' }} onClick={() => reject(r)}>Reject</button></>}
               {r.requestedBy === ctx.me.name && <button className="btn" style={{ padding: '5px 11px' }} onClick={() => ctx.run('POST', 'requests/' + enc(r.id) + '/cancel')}>Cancel</button>}</div>}</td></tr>; })
           : <Empty cols={7} text={show === 'Pending' ? 'No pending requests.' : 'No requests here.'} />}</tbody></table></div></div>
   </>;

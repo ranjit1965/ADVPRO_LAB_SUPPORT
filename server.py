@@ -381,6 +381,7 @@ def users_api(method, p, body, me):
             raise ApiError("Username: 3-30 letters, numbers, dot, dash or underscore")
         if find(username):
             raise ApiError("That username already exists")
+        check_text(body.get("name"), "Display name", 80, True)
         if len(s(body.get("password"))) < 6:
             raise ApiError("Password must be at least 6 characters")
         salt, h = hash_pw(s(body.get("password")))
@@ -606,6 +607,75 @@ def num(v):
         return 0
 
 
+# ----------------------------------------------------------------- field checks (the forms check the same things first)
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,29}$")
+QTY_RE = re.compile(r"^(na|n/a|nil|\d+(\.\d+)?(\s*(&|\+|,|x)\s*\d+)*\s*[a-z.]{0,12})$", re.I)
+QTY_HELP = "Quantity must be a number (5, 4 & 2, 10 pcs) or NA"
+ITEM_CONDITIONS = ["Working", "Not Working", "New", "Empty"]
+
+
+def check_text(v, label, max_len=120, required=False):
+    v = s(v)
+    if required and not v:
+        raise ApiError("%s is required" % label)
+    if len(v) > max_len:
+        raise ApiError("%s is too long (at most %d characters)" % (label, max_len))
+    return v
+
+
+def check_date(v, label, required=False, future=False):
+    v = s(v)
+    if not v:
+        if required:
+            raise ApiError("%s is required" % label)
+        return ""
+    d = to_date(v) if re.match(r"^\d{4}-\d{2}-\d{2}$", v) else None
+    if not d or d.year < 1980:
+        raise ApiError("%s is not a valid date" % label)
+    if not future and v > today():
+        raise ApiError("%s cannot be in the future" % label)
+    return v
+
+
+def check_amount(v, label):
+    """A cost: empty means 0; text and negative numbers are refused."""
+    if s(v) == "":
+        return 0
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        raise ApiError("%s must be a number" % label)
+    if not 0 <= n <= 1e9:
+        raise ApiError("%s must be between 0 and 1,000,000,000" % label)
+    return num(v)
+
+
+def check_whole(v, label, lo, hi):
+    if not re.match(r"^\d{1,9}$", s(v)) or not lo <= int(s(v)) <= hi:
+        raise ApiError("%s must be a whole number from %d to %s" % (label, lo, "{:,}".format(hi)))
+    return int(s(v))
+
+
+def check_product(db, a, body, old=None):
+    """Checks for one product. When editing, a value that was not changed is left alone, so old records stay editable."""
+    changed = lambda k: old is None or s(a.get(k)) != s(old.get(k))
+    if changed("name"):
+        check_text(a["name"], "Product name", 120, True)
+    for k, label in (("brand", "Brand"), ("model", "Model"), ("serial", "Serial number"), ("vendor", "Vendor"), ("invoice", "Invoice number")):
+        if changed(k):
+            check_text(a.get(k), label, 80)
+    if changed("notes"):
+        check_text(a.get("notes"), "Notes", 1000)
+    if changed("purchaseDate"):
+        check_date(a.get("purchaseDate"), "Purchase date")
+    if "purchaseCost" in body and (old is None or s(body["purchaseCost"]) != s(old.get("purchaseCost"))):
+        check_amount(body["purchaseCost"], "Purchase cost")
+    if a.get("serial") and changed("serial"):
+        twin = next((x for x in db["assets"] if s(x.get("serial")).lower() == a["serial"].lower() and x["id"] != a["id"]), None)
+        if twin:
+            raise ApiError("Serial number %s is already used by %s (%s)" % (a["serial"], twin["id"], twin["name"]))
+
+
 # ----------------------------------------------------------------- products
 
 PRODUCT_FIELDS = ["name", "category", "brand", "model", "serial", "purchaseDate", "vendor", "invoice", "notes"]
@@ -662,6 +732,11 @@ def add_product(db, body):
         raise ApiError("Product name is required")
     if not a["category"]:
         raise ApiError("Select a product type")
+    if not ID_RE.match(a["id"]):
+        raise ApiError("Product ID: letters, numbers, dot, dash, slash or underscore (at most 30)")
+    if any(x["id"].lower() == a["id"].lower() for x in db["assets"]):
+        raise ApiError("That ID already exists")
+    check_product(db, a, body)
     apply_warranty(a, body)
     want = "Component" if pcat == "COMPONENT" else "Asset"
     if a["category"] not in db["categories"]:
@@ -669,8 +744,6 @@ def add_product(db, body):
         db["catTypes"][a["category"]] = want
     elif cat_type(db, a["category"]) != want:
         raise ApiError(a["category"] + " is not a " + want.lower() + " type")
-    if any(x["id"] == a["id"] for x in db["assets"]):
-        raise ApiError("That ID already exists")
     # A new product is never assigned: it waits in Inventory, Available (Working unless switched off).
     cond = "Not Working" if body.get("condition") == "Not Working" else "Working"
     a.update(location=STORE, status="Available", condition=cond, employee="", dept="", assignedDate="",
@@ -692,7 +765,7 @@ def add_products_bulk(db, body):
     serials = [s(x) for x in (body.get("serials") or []) if s(x)]
     if len(serials) > qty:
         raise ApiError("More serial numbers (%d) than the quantity (%d)" % (len(serials), qty))
-    if len(set(serials)) != len(serials):
+    if len({x.lower() for x in serials}) != len(serials):
         raise ApiError("Serial numbers must be different")
     pcat = "COMPONENT" if body.get("pcat") == "COMPONENT" else "ASSET"
     ids = []
@@ -740,9 +813,9 @@ def storage_add(db, kind, body):
     if kind not in STORE_KINDS:
         raise ApiError("Unknown storage level")
     prefix, parent_kind = STORE_KINDS[kind]
-    name = s(body.get("name"))
-    if not name:
-        raise ApiError("Enter a name")
+    name = check_text(body.get("name"), kind.capitalize() + " name", 60, True)
+    check_text(body.get("location"), "Location", 80)
+    check_text(body.get("notes"), "Notes", 300)
     parent = ""
     if parent_kind:
         parent = _place(db, s(body.get("parent")), parent_kind)["id"]
@@ -757,9 +830,10 @@ def storage_add(db, kind, body):
 
 def storage_rename(db, pid, body):
     x = _place(db, pid)
-    name = s(body.get("name"))
-    if not name:
-        raise ApiError("Enter a name")
+    name = check_text(body.get("name"), x["kind"].capitalize() + " name", 60, True)
+    if any(y is not x and y["kind"] == x["kind"] and y.get("parent", "") == x.get("parent", "") and y["name"].lower() == name.lower()
+           for y in db["storage"]):
+        raise ApiError("%s '%s' already exists here" % (x["kind"].capitalize(), name))
     x["name"] = name
     if "notes" in body:
         x["notes"] = s(body.get("notes"))
@@ -795,8 +869,16 @@ def _item_fields(db, it, body):
         if prod.get("status") == "Dead":
             raise ApiError("%s is in Dead stock" % pid)
     name = s(body.get("name", it.get("name"))) or (find_asset(db, pid)["name"] if pid else "")
-    if not name:
-        raise ApiError("Enter the item name")
+    check_text(name, "Item name", 120, True)
+    check_text(body.get("remarks"), "Remarks", 300)
+    check_text(body.get("category"), "Type", 60)
+    qty = s(body.get("quantity", it.get("quantity", "1")))
+    if qty != s(it.get("quantity")) or "id" not in it:  # an old free-text quantity stays valid until it is changed
+        if qty and not QTY_RE.match(qty):
+            raise ApiError(QTY_HELP)
+    cond = s(body.get("condition", it.get("condition", "")))
+    if cond and cond != s(it.get("condition")) and cond not in ITEM_CONDITIONS:
+        raise ApiError("Condition must be one of: " + ", ".join(ITEM_CONDITIONS))
     it.update(place=place["id"], name=name, productId=pid,
               quantity=s(body.get("quantity", it.get("quantity", "1"))) or ("1" if pid else ""),
               remarks=s(body.get("remarks", it.get("remarks", ""))),
@@ -806,6 +888,8 @@ def _item_fields(db, it, body):
 
 
 def store_item_add(db, body):
+    if not s(body.get("quantity")) and not s(body.get("productId")):
+        raise ApiError("Quantity is required")
     it = _item_fields(db, {"id": _next_store_id(db, "ITM", "storeItems")}, body)
     it.update(addedBy=actor(), addedOn=today())
     db["storeItems"].append(it)
@@ -887,7 +971,8 @@ def storage_xlsx(db, qs):
 
 
 # ----------------------------------------------------------------- daily activity entry
-ACTIVITIES = ["Class", "Seminar / Work Shop", "Marketing Support", "Course Preparation", "Self Learning / Knowledge Sharing",
+# The old "Class" activity was removed: entries saved before that stay in the database but are left out of the report.
+ACTIVITIES = ["Seminar / Work Shop", "Marketing Support", "Course Preparation", "Self Learning / Knowledge Sharing",
               "Faculty Development", "Travelling Time", "Others", "Raise Complaint"]
 PLACES = ["Center", "College", "Corporate", "Work from home"]
 DAY_START = "09:00"
@@ -905,7 +990,6 @@ DEFAULT_DROPDOWNS = {  # admin edits these in Settings > Dropdown values
     "issueNames": ["System not working", "Network / Internet", "Power / UPS", "Projector / Display", "Software licence", "Other"],
 }
 ACTIVITY_REQUIRED = {  # field: label, per activity
-    "Class": {"college": "College name", "dept": "Dept", "course": "Course", "topic": "Topic covered"},
     "Seminar / Work Shop": {"semType": "Type", "college": "College name", "dept": "Dept"},
     "Marketing Support": {"mktType": "Marketing type", "college": "College name / Database name", "totalCalls": "Total calls"},
     "Course Preparation": {"course": "Course ID", "details": "Session details"},
@@ -915,6 +999,10 @@ ACTIVITY_REQUIRED = {  # field: label, per activity
     "Others": {"heading": "Heading"},
     "Raise Complaint": {"issueName": "Issue name", "issueRemarks": "Issue remarks"},
 }
+
+
+ENTRY_NUMBERS = {"students": "Total students", "totalCalls": "Total calls", "quantity": "Activity quantity", "gradeA": "Grade A",
+                 "gradeBplus": "Grade B+", "gradeBminus": "Grade B-", "gradeC": "Grade C", "gradeNR": "Grade NR"}
 
 
 def _mins(t):
@@ -961,6 +1049,15 @@ def _check_entry(db, e, ignore_id=None):
     for k, label in ACTIVITY_REQUIRED[e["activity"]].items():
         if not s(e["fields"].get(k)):
             raise ApiError("%s is required" % label)
+    for k, label in ENTRY_NUMBERS.items():
+        if s(e["fields"].get(k)):
+            check_whole(e["fields"][k], label, 0, 99999)
+    for k, v in e["fields"].items():
+        check_text(v, "Text", 500)
+    if e["activity"] == "Marketing Support":
+        graded = sum(int(s(e["fields"].get(k)) or 0) for k in ENTRY_NUMBERS if k.startswith("grade"))
+        if graded > int(s(e["fields"].get("totalCalls")) or 0):
+            raise ApiError("The call grades add up to %d, more than Total calls" % graded)
     if e["activity"] == "Travelling Time" and e["fields"].get("fromPlace") == e["fields"].get("toPlace"):
         raise ApiError("From place and To place must be different")
     if e.get("issue") == "Yes" and not s(e.get("issueText")):
@@ -1034,14 +1131,16 @@ def daily_declare(db, body):
 def set_dropdown(db, key, body):
     if key not in DEFAULT_DROPDOWNS:
         raise ApiError("Unknown list", 404)
-    vals = [s(v) for v in (body.get("values") or []) if s(v)]
+    vals = [check_text(v, "Each value", 80) for v in (body.get("values") or []) if s(v)]
+    if not vals:
+        raise ApiError("Enter at least one value")
     db["dropdowns"][key] = list(dict.fromkeys(vals))
     return "List saved (%d values)" % len(db["dropdowns"][key])
 
 
 def entry_details(e):
     f = e.get("fields", {})
-    order = ["college", "dept", "section", "yop", "course", "session", "topic", "students", "semType", "role", "mktType", "totalCalls",
+    order = ["college", "dept", "section", "yop", "course", "session", "students", "semType", "role", "mktType", "totalCalls",
              "fresh", "gradeA", "gradeBplus", "gradeBminus", "gradeC", "gradeNR", "database", "slType", "sessionType", "materialType",
              "quantity", "stored", "details", "fdType", "fromPlace", "toPlace", "mode", "purpose", "heading", "issueName", "issueRemarks", "remarks"]
     names = {"semType": "type", "mktType": "type", "slType": "type", "fdType": "type", "gradeA": "A", "gradeBplus": "B+",
@@ -1096,7 +1195,7 @@ def _key(h):
 
 
 def read_xlsx_rows(raw):
-    """Rows (lists of cell values) of the first sheet of an .xlsx file, with the standard library only."""
+    """(row number, cell values) of the first sheet of an .xlsx file, with the standard library only."""
     import xml.etree.ElementTree as ET
     ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     rid = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -1150,12 +1249,13 @@ def read_xlsx_rows(raw):
                 val = ""
             vals[col] = val
         if vals:
-            rows.append([vals.get(i, "") for i in range(max(vals) + 1)])
+            no = int(row.get("r") or 0) or (rows[-1][0] + 1 if rows else 1)
+            rows.append((no, [vals.get(i, "") for i in range(max(vals) + 1)]))
     return rows
 
 
 def import_records(name, raw):
-    """Turn an uploaded .xlsx / .json / .csv file into a list of {header: value} records."""
+    """Turn an uploaded .xlsx / .json / .csv file into a list of (row number, {header: value})."""
     ext = os.path.splitext(name.lower())[1]
     if ext == ".json":
         try:
@@ -1166,19 +1266,40 @@ def import_records(name, raw):
             data = data.get("products") or data.get("items") or data.get("data") or [data]
         if not isinstance(data, list) or not all(isinstance(x, dict) for x in data):
             raise ApiError('JSON must be a list of products, e.g. [{"name": "...", "type": "Laptop"}]')
-        return data
+        return [(i + 1, x) for i, x in enumerate(data)]
     if ext == ".csv":
         import csv
-        rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig", errors="replace"))))
+        rows = [(i + 1, x) for i, x in enumerate(csv.reader(io.StringIO(raw.decode("utf-8-sig", errors="replace"))))]
     elif ext in (".xlsx", ".xlsm"):
         rows = read_xlsx_rows(raw)
     else:
         raise ApiError("Upload an Excel (.xlsx), JSON (.json) or CSV (.csv) file")
-    rows = [r_ for r_ in rows if any(str(x).strip() for x in r_)]
+    rows = [(n, r_) for n, r_ in rows if any(str(x).strip() for x in r_)]
+    # the header is the first row with a product / item name column, so a title line above it does no harm
+    names = set(HEADER_ALIASES["name"])
+    at = next((i for i, (_, r_) in enumerate(rows[:10]) if len([x for x in r_ if str(x).strip()]) > 1 and any(_key(x) in names for x in r_)), 0)
+    rows = rows[at:]
     if len(rows) < 2:
         raise ApiError("The file needs a header row and at least one product row")
-    head = [str(h).strip() for h in rows[0]]
-    return [{head[i]: (row[i] if i < len(row) else "") for i in range(len(head)) if head[i]} for row in rows[1:]]
+    head = [str(h).strip() for h in rows[0][1]]
+    return [(n, {head[i]: (row[i] if i < len(row) else "") for i in range(len(head)) if head[i]}) for n, row in rows[1:]]
+
+
+def read_upload(body):
+    """The records of the file sent by an import popup: {name, data (base64)}."""
+    name = os.path.basename(s(body.get("name"))) or "products.xlsx"
+    try:
+        raw = base64.b64decode(s(body.get("data")).split(",")[-1], validate=True)
+    except (ValueError, TypeError):
+        raise ApiError("Could not read the file")
+    if not raw:
+        raise ApiError("The file is empty")
+    if len(raw) > MAX_UPLOAD:
+        raise ApiError("File is larger than %d MB" % (MAX_UPLOAD // (1024 * 1024)))
+    records = import_records(name, raw)
+    if len(records) > MAX_IMPORT:
+        raise ApiError("At most %d rows per file" % MAX_IMPORT)
+    return records
 
 
 def excel_date(v):
@@ -1218,8 +1339,8 @@ def map_record(db, rec):
         body["purchaseDate"] = excel_date(body["purchaseDate"])
     if "purchaseCost" in body:
         try:
-            body["purchaseCost"] = float(re.sub(r"[^0-9.]", "", str(body["purchaseCost"])) or 0)
-        except ValueError:
+            body["purchaseCost"] = float(re.search(r"-?\d[\d,]*(\.\d+)?", str(body["purchaseCost"])).group(0).replace(",", ""))
+        except (AttributeError, ValueError):
             raise ApiError("Purchase cost '%s' is not a number" % body["purchaseCost"])
     if "warrantyYears" in body:
         m = re.match(r"^\s*(\d+(\.\d+)?)", str(body["warrantyYears"]))
@@ -1246,22 +1367,10 @@ def map_record(db, rec):
 
 
 def import_products(db, body):
-    name = os.path.basename(s(body.get("name"))) or "products.xlsx"
-    try:
-        raw = base64.b64decode(s(body.get("data")).split(",")[-1], validate=True)
-    except (ValueError, TypeError):
-        raise ApiError("Could not read the file")
-    if not raw:
-        raise ApiError("The file is empty")
-    if len(raw) > MAX_UPLOAD:
-        raise ApiError("File is larger than %d MB" % (MAX_UPLOAD // (1024 * 1024)))
-    records = import_records(name, raw)
-    if len(records) > MAX_IMPORT:
-        raise ApiError("At most %d products per file" % MAX_IMPORT)
+    records = read_upload(body)
     added, skipped = [], []
     admin = ACTOR["role"] == "admin"
-    for i, rec in enumerate(records):
-        row_no = i + 2 if not name.lower().endswith(".json") else i + 1
+    for row_no, rec in records:
         try:
             one = map_record(db, rec)
             if one is None:
@@ -1290,6 +1399,141 @@ def import_template():
     rows = [[ex for _, _, ex, _ in IMPORT_FIELDS],
             ["Logitech K120 Keyboard", "Keyboard", "COMPONENT", "Logitech", "K120", "", "2025-05-02", 700, "Logitech", "INV-2302", 1, "Working", "for Lab 1"]]
     return xlsx_bytes([{"title": "Products", "columns": cols, "rows": rows}])
+
+
+# ----------------------------------------------------------------- import into cupboards / shelves / boxes
+STORE_ALIASES = {
+    "name": HEADER_ALIASES["name"], "quantity": ["quantity", "qty", "nos", "noofitems", "count", "units"],
+    "category": HEADER_ALIASES["category"], "condition": HEADER_ALIASES["condition"], "remarks": HEADER_ALIASES["notes"],
+    "brand": HEADER_ALIASES["brand"] + ["brandmodel"], "model": HEADER_ALIASES["model"], "serial": HEADER_ALIASES["serial"],
+    "productId": ["productid", "assetid"], "shelf": ["shelf", "shelfname", "shelfno", "rack"], "box": ["box", "boxname", "boxno"],
+}
+PRODUCT_ONLY = {_key(a) for k in ("pcat", "purchaseDate", "purchaseCost", "vendor", "invoice", "warrantyYears") for a in HEADER_ALIASES[k]}
+CONDITION_WORDS = {"working": "Working", "good": "Working", "ok": "Working", "yes": "Working", "not working": "Not Working", "notworking": "Not Working",
+                   "faulty": "Not Working", "broken": "Not Working", "bad": "Not Working", "no": "Not Working", "new": "New", "empty": "Empty"}
+
+
+def _store_place(db, target, shelf, box, last):
+    """The place id for one row. A shelf or box named in the sheet that does not exist yet is created in the cupboard."""
+    cb, sh, bx = place_path(db, target)
+    if sh:  # a shelf or box was chosen: every row goes there
+        if shelf and shelf.lower() != sh["name"].lower():
+            raise ApiError("This row is for shelf '%s', not '%s'. Import into the cupboard to use the Shelf column." % (shelf, sh["name"]))
+        if bx:
+            if box and box.lower() != bx["name"].lower():
+                raise ApiError("This row is for box '%s', not '%s'" % (box, bx["name"]))
+            return target
+        parent = sh["id"]
+    else:
+        shelf = shelf or last.get("shelf", "")  # like the paper register: the shelf is written once, above its items
+        if not shelf:
+            raise ApiError("Shelf is required (fill the Shelf column, or choose a shelf in the popup)")
+        parent = _child(db, "shelf", shelf, cb["id"])
+        last["shelf"] = shelf
+    return _child(db, "box", box, parent) if box else parent
+
+
+def _child(db, kind, name, parent):
+    find = lambda: next((x for x in db["storage"] if x["kind"] == kind and x.get("parent") == parent and x["name"].lower() == name.lower()), None)
+    if not find():
+        storage_add(db, kind, {"name": name, "parent": parent})
+    return find()["id"]
+
+
+def import_storage(db, body):
+    """Read an Excel / CSV / JSON sheet into a cupboard, shelf or box. dryRun: only check the rows, nothing is saved.
+    With register, each row is also added to the Products list and linked to its place."""
+    target = _place(db, s(body.get("target")))["id"]
+    register = bool(body.get("register"))
+    if register and ACTOR["role"] != "admin":
+        raise ApiError("Only an admin can add rows to the Products list", 403)
+    records = read_upload(body)
+    heads = [h for h in dict.fromkeys(k for _, rec in records for k in rec)]
+    alias = {a: f for f, names in STORE_ALIASES.items() for a in names}
+    if not any(alias.get(_key(h)) in ("name", "productId") for h in heads):
+        raise ApiError("No 'Item name' column found. Row 1 must hold the column names; download the template to see them.")
+    ignored = [h for h in heads if _key(h) not in alias and not (register and _key(h) in PRODUCT_ONLY)]
+    seen_key = lambda i: tuple(s(i.get(k)).lower() for k in ("place", "name", "quantity", "category", "condition", "remarks"))
+    before = {seen_key(i) for i in db["storeItems"]}
+    clean = []
+    for row_no, rec in records:
+        one = {}
+        for h, v in rec.items():
+            f = alias.get(_key(h))
+            if f and s(v) and not one.get(f):
+                one[f] = s(v)
+        if one:
+            clean.append((row_no, rec, one))
+    # a "Serial No" column that just counts 1, 2, 3 ... is a row number, not a serial number
+    if len(clean) > 1 and all(o.get("serial") == str(i + 1) for i, (_, _, o) in enumerate(clean)):
+        for _, rec, o in clean:
+            o.pop("serial")
+            for h in [h for h in rec if alias.get(_key(h)) == "serial"]:
+                rec.pop(h)
+    out, last, n_new = [], {}, len(db["storage"])
+    for row_no, rec, one in clean:
+        marks = {k: len(db[k]) for k in ("storage", "storeItems", "assets", "movements", "categories")}
+        line = {"row": row_no, "name": one.get("name") or one.get("productId", ""), "quantity": one.get("quantity") or "1", "category": one.get("category", ""), "error": ""}
+        try:
+            check_text(one.get("name") or one.get("productId"), "Item name", 120, True)
+            if not QTY_RE.match(line["quantity"]):
+                raise ApiError(QTY_HELP)
+            cond = "" if one.get("condition", "").lower() in ("-", "na", "n/a") else one.get("condition", "")
+            if cond and cond.lower().replace("-", " ") not in CONDITION_WORDS:
+                raise ApiError("Condition '%s' must be one of: %s" % (cond, ", ".join(ITEM_CONDITIONS)))
+            cond = CONDITION_WORDS.get(cond.lower().replace("-", " "), "")
+            place = _store_place(db, target, one.get("shelf", ""), one.get("box", ""), last)
+            line["place"] = place_label(db, place)
+            item = {"place": place, "name": one.get("name", ""), "quantity": line["quantity"], "category": one.get("category", ""), "condition": cond,
+                    "remarks": one.get("remarks", ""), "productId": one.get("productId", "")}
+            if register and not item["productId"]:
+                if not item["category"]:
+                    raise ApiError("Product type is required to add it to the Products list")
+                qty = check_whole(line["quantity"], "Quantity", 1, MAX_BULK)
+                if qty > 1 and one.get("serial"):
+                    raise ApiError("One serial number cannot be used for %d products: use one row per product" % qty)
+                if cond == "Empty":
+                    raise ApiError("Condition must be Working or Not Working for a product")
+                item.update(quantity="1", category="", condition="")
+                if seen_key(item) in before:
+                    raise ApiError("Already stored in %s" % line["place"])
+                for _ in range(qty):
+                    add_product(db, dict(map_record(db, rec), condition="Not Working" if cond == "Not Working" else "Working"))
+                    store_item_add(db, dict(item, productId=db["assets"][-1]["id"]))
+            else:
+                if not item["productId"]:  # details that a plain item has no field for are kept in the remarks
+                    extra = " ".join(x for x in (one.get("brand", ""), one.get("model", "")) if x)
+                    extra = " · ".join(x for x in (extra, "SN " + one["serial"] if one.get("serial") else "") if x)
+                    item["remarks"] = " · ".join(x for x in (extra, item["remarks"]) if x)
+                if seen_key(item) in before:
+                    raise ApiError("Already stored in %s" % line["place"])
+                store_item_add(db, item)
+        except ApiError as e:
+            line["error"] = e.message
+            for k, n in marks.items():
+                del db[k][n:]
+        out.append(line)
+    good = [x for x in out if not x["error"]]
+    made = [x["kind"] + " '" + x["name"] + "'" for x in db["storage"][n_new:]]
+    if not out:
+        raise ApiError("No items found in the file")
+    if body.get("dryRun"):
+        return {"dryRun": True, "rows": out, "good": len(good), "bad": len(out) - len(good), "creates": made, "ignored": ignored}
+    if not good:
+        raise ApiError("Nothing was added: every row has a problem")
+    msg = "%d row%s added to %s" % (len(good), "" if len(good) == 1 else "s", place_label(db, target))
+    if len(out) > len(good):
+        msg += ", %d skipped" % (len(out) - len(good))
+    return {"message": msg, "rows": out, "good": len(good), "bad": len(out) - len(good), "creates": made, "ignored": ignored}
+
+
+def storage_template():
+    cols = [col(k, t) for k, t in (("name", "Item name"), ("quantity", "Quantity"), ("shelf", "Shelf"), ("box", "Box"), ("category", "Product type"),
+                                   ("brand", "Brand"), ("model", "Model"), ("serial", "Serial number"), ("condition", "Condition"),
+                                   ("remarks", "Remarks"))]
+    return xlsx_bytes([{"title": "Items", "columns": cols, "rows": [
+        ["ADSL Modem", "5", "Shelf 1", "", "Router", "D-Link", "DSL-2750U", "", "Working", "n/w demo"],
+        ["HDMI Cable", "4 & 2", "Shelf 2", "Cable box", "Cable", "", "", "", "New", ""]]}])
 
 
 def set_condition(db, asset_id, body):
@@ -1326,6 +1570,7 @@ def update_product(db, asset_id, body):
         raise ApiError("Product name is required")
     if not a["category"]:
         raise ApiError("Select a product type")
+    check_product(db, a, body, o)
     apply_warranty(a, body, o)
     if a["category"] not in db["categories"]:
         db["categories"].append(a["category"])
@@ -1381,8 +1626,8 @@ def assign(db, body):
     act = s(body.get("action"))
     if act not in ASSIGN_ACTIONS:
         raise ApiError("Unknown action")
-    dt = s(body.get("date")) or today()
-    notes = s(body.get("notes"))
+    dt = check_date(body.get("date"), "Effective date", future=True) or today()
+    notes = check_text(body.get("notes"), "Notes", 1000)
     frm = place_of(a)
     if act == "Assign to employee":
         p = find_person(db, name=s(body.get("person")))
@@ -1454,8 +1699,8 @@ def move_many(db, body):
         raise ApiError("The basket is empty")
     t = body.get("target") or {}
     kind = s(t.get("type"))
-    dt = s(body.get("date")) or today()
-    notes = s(body.get("notes")) or "Moved with the basket"
+    dt = check_date(body.get("date"), "Effective date", future=True) or today()
+    notes = check_text(body.get("notes"), "Notes", 1000) or "Moved with the basket"
     if kind == "employee":
         p = find_person(db, pid=s(t.get("id")))
         if not p:
@@ -1623,8 +1868,8 @@ def trash_products(db, body):
     ids = [s(i) for i in body.get("assetIds") or []]
     if not ids:
         raise ApiError("Nothing to move to Trash")
-    reason = s(body.get("reason")) or "Not working / end of life"
-    dt = s(body.get("date")) or today()
+    reason = check_text(body.get("reason"), "Reason", 300) or "Not working / end of life"
+    dt = check_date(body.get("date"), "Dead on") or today()
     done = 0
     for i in ids:
         a = find_asset(db, i)
@@ -1714,8 +1959,12 @@ def tx_from_body(body):
     t = {"type": s(body.get("type")) or TX_TYPES[0], "date": s(body.get("date")) or today(),
          "item": s(body.get("item")), "quantity": num(body.get("quantity")),
          "reference": s(body.get("reference")), "vendor": s(body.get("vendor")), "notes": s(body.get("notes"))}
-    if not t["item"] or not t["quantity"] or t["quantity"] < 1:
-        raise ApiError("Enter item and valid quantity")
+    check_text(t["item"], "Item / asset name", 120, True)
+    t["quantity"] = check_whole(body.get("quantity"), "Quantity", 1, 100000)
+    check_date(t["date"], "Date")
+    check_text(t["reference"], "Invoice / reference", 80)
+    check_text(t["vendor"], "Vendor / source", 80)
+    check_text(t["notes"], "Notes", 1000)
     return t
 
 
@@ -1733,8 +1982,11 @@ def maint_from_body(db, body):
          "vendor": s(body.get("vendor")), "cost": num(body.get("cost")),
          "status": s(body.get("status")) or "Open", "resolution": s(body.get("resolution"))}
     find_asset(db, m["assetId"])
-    if not m["issue"]:
-        raise ApiError("Enter the issue description")
+    check_text(m["issue"], "Issue description", 500, True)
+    check_date(m["date"], "Reported date")
+    m["cost"] = check_amount(body.get("cost"), "Cost")
+    check_text(m["vendor"], "Vendor / technician", 80)
+    check_text(m["resolution"], "Resolution notes", 1000)
     if m["status"] not in MAINT_STATUSES:
         raise ApiError("Unknown status")
     return m
@@ -1754,11 +2006,16 @@ def next_maint_id(db):
 
 # ----------------------------------------------------------------- employees, locations, categories, systems
 
-def person_from_body(db, body):
+def person_from_body(db, body, current=None):
     p = {"id": s(body.get("id")), "name": s(body.get("name")), "dept": s(body.get("dept")),
          "location": s(body.get("location"))}
-    if not p["name"]:
-        raise ApiError("Name is required")
+    check_text(p["name"], "Full name", 80, True)
+    check_text(p["dept"], "Department", 60, True)
+    if not current and p["id"] and not ID_RE.match(p["id"]):
+        raise ApiError("Employee ID: letters, numbers, dot, dash, slash or underscore (at most 30)")
+    # products are linked to an employee by name, so two people cannot share one
+    if any(x is not current and x["name"].lower() == p["name"].lower() for x in db["people"]):
+        raise ApiError("An employee named %s already exists" % p["name"])
     if p["location"] and p["location"] not in db["labs"]:
         raise ApiError("Unknown location")
     return p
@@ -1780,9 +2037,7 @@ def system_from_body(db, body, current=None):
     loc = current["lab"] if current else s(body.get("location"))
     if loc not in db["labs"]:
         raise ApiError("Unknown location")
-    name = s(body.get("name"))
-    if not name:
-        raise ApiError("System name required")
+    name = check_text(body.get("name"), "System name", 60, True)
     if any(x["lab"] == loc and x is not current and x["name"].lower() == name.lower() for x in db["systems"]):
         raise ApiError("A system with this name already exists at this location")
     taken = {i for x in db["systems"] if x is not current for i in x["assetIds"]}
@@ -1898,7 +2153,8 @@ def state(db):
             "life": {a["id"]: lifetime(db, a) for a in db["assets"] if a.get("status") == "Dead"},
             "nextIds": {"ASSET": next_product_id(db, "ASSET"), "COMPONENT": next_product_id(db, "COMPONENT")},
             "users": [public_user(u) for u in load_users()] if ACTOR.get("role") == "admin" else [],
-            "activities": ACTIVITIES, "places": PLACES, "dayStart": DAY_START}
+            "activities": ACTIVITIES, "places": PLACES, "dayStart": DAY_START,
+            "activityRequired": ACTIVITY_REQUIRED}
 
 
 # ----------------------------------------------------------------- reports (shown in the app, exported to Excel)
@@ -2025,7 +2281,7 @@ def build_report(db, kind, qs=None):
         cols = [col("date", "Date", "date"), col("person", "Person"), col("timeFrom", "From"), col("timeTo", "To"),
                 col("hours", "Hours", "number"), col("activity", "Activity"), col("place", "Worked at"),
                 col("details", "Details"), col("issue", "Issue faced"), col("issueText", "Issue details")]
-        ents = sorted(db["dailyEntries"], key=lambda e: (e["date"], e.get("userName", ""), e["timeFrom"]), reverse=True)
+        ents = sorted([e for e in db["dailyEntries"] if e["activity"] in ACTIVITIES], key=lambda e: (e["date"], e.get("userName", ""), e["timeFrom"]), reverse=True)
         rows = [[e["date"], e.get("userName") or e["user"], e["timeFrom"], e["timeTo"], round(e.get("minutes", 0) / 60.0, 2),
                  e["activity"], e["place"], entry_details(e), e.get("issue", "No"), e.get("issueText", "")] for e in ents]
         rows += [[x["date"], x.get("userName") or x["user"], "", "", 0, x["declare"], "", "Declared by " + x.get("by", ""), "", ""]
@@ -2295,6 +2551,10 @@ def handle_api(method, parts, body, qs):
     elif p[0] == "storage":
         if method == "POST" and len(p) == 2 and p[1] in STORE_KINDS:
             res = storage_add(db, p[1], body)
+        elif method == "POST" and p == ["storage", "import"]:
+            res = import_storage(db, body)
+            if res.get("dryRun"):  # only a check: the changed copy of the data is thrown away
+                return dict(res, ok=True)
         elif method == "POST" and p == ["storage", "items"]:
             res = store_item_add(db, body)
         elif len(p) == 3 and p[1] == "items" and method == "PUT":
@@ -2382,7 +2642,7 @@ def handle_api(method, parts, body, qs):
             cur = find_person(db, pid=p[1])
             if not cur:
                 raise ApiError("Employee not found", 404)
-            np = person_from_body(db, dict(body, id=cur["id"]))
+            np = person_from_body(db, dict(body, id=cur["id"]), cur)
             for a in db["assets"]:
                 if a.get("employee") == cur["name"]:
                     a["employee"], a["dept"] = np["name"], np["dept"]
@@ -2399,8 +2659,7 @@ def handle_api(method, parts, body, qs):
     elif p[0] == "locations":
         if method == "POST" and len(p) == 1:
             name = s(body.get("name"))
-            if not name:
-                raise ApiError("Location name required")
+            check_text(name, "Location name", 60, True)
             if name.lower() == STORE.lower() or any(x.lower() == name.lower() for x in db["labs"]):
                 raise ApiError("Location exists")
             db["labs"].append(name)
@@ -2409,8 +2668,7 @@ def handle_api(method, parts, body, qs):
             old, name = p[1], s(body.get("name"))
             if old not in db["labs"]:
                 raise ApiError("Location not found", 404)
-            if not name:
-                raise ApiError("Location name required")
+            check_text(name, "Location name", 60, True)
             if name.lower() == STORE.lower() or any(x.lower() == name.lower() and x != old for x in db["labs"]):
                 raise ApiError("Location exists")
             db["labs"][db["labs"].index(old)] = name
@@ -2430,8 +2688,7 @@ def handle_api(method, parts, body, qs):
     elif p[0] == "categories":
         if method == "POST" and len(p) == 1:
             name, typ = s(body.get("name")), ("Component" if body.get("type") == "Component" else "Asset")
-            if not name:
-                raise ApiError("Category name required")
+            check_text(name, "Category name", 60, True)
             if any(c.lower() == name.lower() for c in db["categories"]):
                 raise ApiError("Category already exists")
             db["categories"].append(name)
@@ -2447,8 +2704,7 @@ def handle_api(method, parts, body, qs):
             old, name = p[1], s(body.get("name"))
             if old not in db["categories"]:
                 raise ApiError("Category not found", 404)
-            if not name:
-                raise ApiError("Name required")
+            check_text(name, "Category name", 60, True)
             if any(c.lower() == name.lower() and c != old for c in db["categories"]):
                 raise ApiError("Already exists")
             typ = cat_type(db, old)
@@ -2595,6 +2851,9 @@ class Handler(BaseHTTPRequestHandler):
                     if method == "GET" and parts == ["products", "template.xlsx"]:
                         return self.send(200, import_template(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                          {"Content-Disposition": 'attachment; filename="assetdesk-import-template.xlsx"'})
+                    if method == "GET" and parts == ["storage", "template.xlsx"]:
+                        return self.send(200, storage_template(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                         {"Content-Disposition": 'attachment; filename="assetdesk-shelf-import-template.xlsx"'})
                     if method == "GET" and parts == ["backup"]:
                         return self.send(200, json.dumps(load_db(), indent=2, ensure_ascii=False), "application/json; charset=utf-8",
                                          {"Content-Disposition": 'attachment; filename="assetdesk-backup.json"'})

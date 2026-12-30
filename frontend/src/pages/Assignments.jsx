@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ArrowLeftRight, MapPin, Plus } from 'lucide-react';
 import { Basket, Chip, DropZone, LabSystems } from '../components/dragdrop';
 import { AssignModal } from '../components/modals';
 import { TrashTab } from '../components/trash';
@@ -16,10 +17,10 @@ export function Assignments({ ctx }) {
   const empDevs = p => db.assets.filter(a => a.employee === p.name && a.status !== 'Dead');
   const locDevs = l => db.assets.filter(a => a.location === l && !a.employee && a.status !== 'Dead');
   const dead = db.assets.filter(a => a.status === 'Dead');
-  const tabs = [['labs', '⚗ Labs / Locations', db.labs.length], ['employees', '♙ Employees', db.people.length], ['inventory', '▣ Inventory', inv.length], ['trash', '🗑 Trash', dead.length]];
+  const tabs = [['labs', 'Labs / Locations', db.labs.length], ['employees', 'Employees', db.people.length], ['inventory', 'Inventory', inv.length], ['trash', 'Trash', dead.length]];
   return <>
-    <PageHead eyebrow="Ownership & movement" title="Assignments & Shifts" text="Put products in the basket, open the tab you want, then drag the basket (or one item) onto an employee, a location or Inventory.">
-      <button className="btn" onClick={() => ctx.open(<AssignModal ctx={ctx} />)}>⇄ Assign with form</button>
+    <PageHead title="Assignments & Shifts" text="Put products in the basket, open the tab you want, then drag the basket (or one item) onto an employee, a location or Inventory.">
+      <button className="btn" onClick={() => ctx.open(<AssignModal ctx={ctx} />)}><ArrowLeftRight />Assign with form</button>
     </PageHead>
     <div className="panel">
       <div className="tabs">{tabs.map(([k, t, c]) => <button key={k} className={'tab ' + (tab === k ? 'active' : '')} onClick={() => pick(k)}>{t}<span>{c}</span></button>)}</div>
@@ -28,7 +29,7 @@ export function Assignments({ ctx }) {
 
       {tab === 'inventory' && <DropZone className="drop-area" onDrop={ids => ctx.move(ids, { type: 'inventory' })} hint="Drop to return to Inventory">
         <div className="chip-grid">{inv.filter(amatch).length ? inv.filter(amatch).slice().reverse().map(a => <Chip key={a.id} a={a} ctx={ctx} />) : <div className="empty">No products waiting in Inventory.</div>}</div>
-        {inv.length > 0 && <div style={{ padding: '0 19px 16px' }}><button className="btn" onClick={() => ctx.addToBasket(inv.filter(amatch).filter(a => a.status !== 'Repair').map(a => a.id))}>＋ Add all shown to basket</button></div>}
+        {inv.length > 0 && <div style={{ padding: '0 19px 16px' }}><button className="btn" onClick={() => ctx.addToBasket(inv.filter(amatch).filter(a => a.status !== 'Repair').map(a => a.id))}><Plus />Add all shown to basket</button></div>}
       </DropZone>}
 
       {tab === 'trash' && <TrashTab ctx={ctx} dead={dead.filter(amatch)} all={dead} />}
@@ -42,7 +43,7 @@ export function Assignments({ ctx }) {
       {tab === 'labs' && openLab && db.labs.includes(openLab) && <LabSystems ctx={ctx} lab={openLab} q={q} onBack={() => setOpenLab(null)} />}
       {tab === 'labs' && !(openLab && db.labs.includes(openLab)) && <div className="card-grid">{db.labs.filter(l => match(l, ...locDevs(l).map(a => a.name + ' ' + a.id))).map(l => { const d = locDevs(l);
         return <DropZone key={l} className="drop-card" onDrop={ids => ctx.move(ids, { type: 'location', name: l })} hint={'Drop to move to ' + l}>
-          <div className="drop-card-head"><span className="loc-ico">⌖</span><div><strong className="link" onClick={() => setOpenLab(l)}>{l}</strong><small>{db.systems.filter(x => x.lab === l).length} systems</small></div><span className="count">{d.length}</span><button className="btn" style={{ padding: '5px 9px', fontSize: 11 }} onClick={() => setOpenLab(l)}>Open ›</button></div>
+          <div className="drop-card-head"><span className="loc-ico"><MapPin /></span><div><strong className="link" onClick={() => setOpenLab(l)}>{l}</strong><small>{db.systems.filter(x => x.lab === l).length} systems</small></div><span className="count">{d.length}</span><button className="btn" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setOpenLab(l)}>Open</button></div>
           <div className="drop-card-body">{d.length ? d.map(a => <Chip key={a.id} a={a} ctx={ctx} />) : <div className="drop-hint">Drop products here to move them in</div>}</div>
         </DropZone>; })}{!db.labs.length && <div className="empty">No locations yet. Add them on the Locations page.</div>}</div>}
     </div>

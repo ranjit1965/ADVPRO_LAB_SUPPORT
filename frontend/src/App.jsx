@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { ArrowLeftRight, ArrowUpDown, Boxes, CircleAlert, CircleCheck, ClipboardList, Database, FileText, LayoutDashboard, LogOut, Mail, MapPin, Settings as SettingsIcon, User, Users, Wrench } from 'lucide-react';
 import { api } from './api';
 import { Assignments } from './pages/Assignments';
 import { DailyEntry } from './pages/DailyEntry';
@@ -17,8 +18,8 @@ import { Transactions } from './pages/Transactions';
 import { DeviceModal } from './components/devices';
 import { DeviceCtx } from './components/ui';
 
-export const NAV = [['Workspace', [['dashboard', '▦', 'Dashboard'], ['maintenance', '⚒', 'Maintenance'], ['assets', '▣', 'Inventory'], ['transactions', '⇅', 'Stock Transactions'], ['assignments', '⇄', 'Assignments & Shifts'], ['requests', '✉', 'Product Requests'], ['daily', '✎', 'Daily Entry']]],
-  ['Manage', [['people', '♙', 'Employees'], ['labs', '⚗', 'Locations'], ['reports', '▤', 'Reports'], ['settings', '⚙', 'Settings']]]];
+export const NAV = [['Workspace', [['dashboard', LayoutDashboard, 'Dashboard'], ['maintenance', Wrench, 'Maintenance'], ['assets', Boxes, 'Inventory'], ['transactions', ArrowUpDown, 'Stock Transactions'], ['assignments', ArrowLeftRight, 'Assignments & Shifts'], ['requests', Mail, 'Product Requests'], ['daily', ClipboardList, 'Daily Entry']]],
+  ['Manage', [['people', Users, 'Employees'], ['labs', MapPin, 'Locations'], ['reports', FileText, 'Reports'], ['settings', SettingsIcon, 'Settings']]]];
 
 export const CRUMB = { daily: 'Daily Activity Entry', dashboard: 'Dashboard', assets: 'Inventory', assignments: 'Assignments & Shifts', transactions: 'Stock Transactions', maintenance: 'Maintenance', people: 'Employees', labs: 'Locations', employee: 'Employee details', location: 'Location details', requests: 'Product Requests', reports: 'Reports', settings: 'Settings' };
 
@@ -31,7 +32,7 @@ export function App() {
   const [sel, setSel] = useState(null);
   const [modal, setModal] = useState(null);
   const [device, setDevice] = useState(null); // id of the device whose details popup is open
-  const [toastMsg, setToastMsg] = useState('');
+  const [toastMsg, setToastMsg] = useState({ text: '' });
   const timer = useRef();
   // the basket survives page changes and reloads (kept in this browser only)
   const [basket, setBasket] = useState(() => { try { return JSON.parse(localStorage.getItem('ad_basket') || '[]'); } catch (e) { return []; } });
@@ -44,7 +45,7 @@ export function App() {
   useEffect(() => { load(); }, []);
   const logout = async () => { try { await api('POST', 'logout'); } catch (e) { /* ignore */ } setState(null); setNeedLogin(true); setPage('dashboard'); setModal(null); setDevice(null); };
 
-  const toast = msg => { setToastMsg(msg); clearTimeout(timer.current); timer.current = setTimeout(() => setToastMsg(''), 2600); };
+  const toast = (text, bad = false) => { setToastMsg({ text, bad }); clearTimeout(timer.current); timer.current = setTimeout(() => setToastMsg({ text: '' }), bad ? 6000 : 3000); };
   const ctx = {
     state, page, sel, toast,
     go: (p, s) => { setPage(p); setSel(s ?? null); window.scrollTo(0, 0); },
@@ -55,7 +56,7 @@ export function App() {
     // Send a change to the Python backend; on success refresh everything and close the dialog. Returns true / false.
     run: async (method, path, body) => {
       try { const r = await api(method, path, body); setState(r.state); setModal(null); toast(r.message); return true; }
-      catch (e) { if (e.status === 401) { setState(null); setNeedLogin(true); setModal(null); } toast(e.message); return false; }
+      catch (e) { if (e.status === 401) { setState(null); setNeedLogin(true); setModal(null); } toast(e.message, true); return false; }
     },
     me: state ? state.me : null,
     isAdmin: !!(state && state.me && state.me.role === 'admin'),
@@ -77,23 +78,24 @@ export function App() {
   const active = page === 'employee' ? 'people' : page === 'location' ? 'labs' : page;
   // re-bind modal ctx to the latest state so open dialogs see fresh data
   const modalEl = modal && React.cloneElement(modal, { ctx });
+  const go = NAV.filter(([label]) => ctx.isAdmin || label !== 'Manage');
   return <DeviceCtx.Provider value={ctx.showDevice}><div className="app">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">A</div><div><strong>AssetDesk</strong><small>OFFICE INVENTORY</small></div></div>
-      {NAV.filter(([label]) => ctx.isAdmin || label !== 'Manage').map(([label, items]) => <React.Fragment key={label}><div className="nav-label">{label}</div>
-        {items.map(([k, ico, t]) => <button key={k} className={'nav-btn' + (active === k ? ' active' : '')} data-page={k} onClick={() => ctx.go(k)}><span className="ico">{ico}</span><span>{t}</span>{k === 'requests' && ctx.pendingRequests > 0 && <span className="nav-badge">{ctx.pendingRequests}</span>}</button>)}</React.Fragment>)}
-      <div className="sidebar-bottom">AssetDesk Inventory v3.3<br />Python + React<br />Data: {state.storage || "Local files"}</div>
-    </aside>
-    <main className="main">
-      <header className="topbar"><div className="crumb">Workspace&nbsp; / &nbsp;<b>{staffBlocked ? 'Dashboard' : CRUMB[page]}</b></div><div className="top-right"><div className="today">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</div><div className="profile"><div className="avatar">{(ctx.me.name || '?').split(' ').map(x => x[0]).join('').slice(0, 2).toUpperCase()}</div><div><strong>{ctx.me.name}</strong><small>{ctx.isAdmin ? 'Admin' : 'Staff'} · {ctx.me.username}</small></div><button className="btn" style={{ marginLeft: 8 }} onClick={logout}>Log out</button></div></div></header>
-      <div className="content">
-        <section className="page active" key={page + (sel || '')}><Page ctx={ctx} /></section>
-        <div className="footer-note">AssetDesk · Office Hardware Inventory · Python backend + React frontend</div>
-      </div>
-    </main>
+    <header className="titlebar">
+      <div className="brand"><div className="brand-mark"><Boxes /></div><strong>AssetDesk</strong><span className="crumb">{staffBlocked ? 'Dashboard' : CRUMB[page]}</span></div>
+      <div className="top-right"><span className="today">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span>
+        <span className="profile"><User />{ctx.me.name}<small>{ctx.isAdmin ? 'Admin' : 'Staff'}</small></span>
+        <button className="title-btn" onClick={logout}><LogOut />Log out</button></div>
+    </header>
+    <div className="workarea">
+      <nav className="sidebar" aria-label="Main menu">
+        {go.map(([label, items]) => <React.Fragment key={label}><div className="nav-label">{label}</div>
+          {items.map(([k, Ico, t]) => <button key={k} className={'nav-btn' + (active === k ? ' active' : '')} aria-current={active === k ? 'page' : undefined} title={t} data-page={k} onClick={() => ctx.go(k)}><Ico /><span>{t}</span>{k === 'requests' && ctx.pendingRequests > 0 && <b className="nav-badge">{ctx.pendingRequests}</b>}</button>)}</React.Fragment>)}
+      </nav>
+      <main className="content"><section className="page active" key={page + (sel || '')}><Page ctx={ctx} /></section></main>
+    </div>
+    <footer className="statusbar"><span><Database />{state.storage || 'Local files'}</span><span>{state.db.assets.length} products</span><span className="status-gap" /><span>User: {ctx.me.username}</span><span>AssetDesk 4.0</span></footer>
     {device && <DeviceModal ctx={ctx} id={device} onClose={() => setDevice(null)} />}
     {modalEl}
-    <div className={'toast' + (toastMsg ? ' show' : '')}>{toastMsg}</div>
+    <div className={'toast' + (toastMsg.text ? ' show' : '') + (toastMsg.bad ? ' bad' : '')} role="status">{toastMsg.bad ? <CircleAlert /> : <CircleCheck />}{toastMsg.text}</div>
   </div></DeviceCtx.Provider>;
 }
-

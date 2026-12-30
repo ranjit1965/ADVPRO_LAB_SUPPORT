@@ -1,3 +1,4 @@
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { enc } from '../api';
 import { MaintenanceModal } from '../components/modals';
 import { Empty, PageHead, Stat } from '../components/ui';
@@ -7,8 +8,8 @@ export function Maintenance({ ctx }) {
   const { db, stats } = ctx.state;
   const del = m => { if (confirm('Delete maintenance record?')) ctx.run('DELETE', 'maintenance/' + enc(m.id)); };
   return <>
-    <PageHead eyebrow="Asset health" title="Maintenance & Warranty" text="Monitor service requests, repairs, warranty dates and equipment downtime.">
-      <button className="btn primary" onClick={() => ctx.open(<MaintenanceModal ctx={ctx} />)}>＋ Log Maintenance</button>
+    <PageHead title="Maintenance & Warranty" text="Monitor service requests, repairs, warranty dates and equipment downtime.">
+      <button className="btn primary" onClick={() => ctx.open(<MaintenanceModal ctx={ctx} />)}><Plus />Log Maintenance</button>
     </PageHead>
     <div className="stats" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
       <Stat color="orange" title="Open repair cases" value={stats.maintOpen} foot="Awaiting service or resolution" />
@@ -22,7 +23,7 @@ export function Maintenance({ ctx }) {
           <td><span className={'tag ' + (m.status === 'Resolved' ? 'available' : 'repair')}>{m.status}</span></td>
           <td className="staff-cell">{m.by ? <div>Logged: <b>{m.by}</b></div> : '—'}{m.updatedBy && <div>Edited: <b>{m.updatedBy}</b></div>}{m.resolvedBy && <div>Resolved: <b>{m.resolvedBy}</b></div>}</td>
           <td><button className="btn" onClick={() => m.status !== 'Resolved' && ctx.run('POST', 'maintenance/' + enc(m.id) + '/resolve')}>{m.status === 'Resolved' ? 'Resolved' : 'Mark resolved'}</button>{' '}
-            <button className="icon-btn" onClick={() => ctx.open(<MaintenanceModal ctx={ctx} id={m.id} />)}>✎</button>{' '}<button className="icon-btn" onClick={() => del(m)}>×</button></td></tr>; })
+            <button className="icon-btn" onClick={() => ctx.open(<MaintenanceModal ctx={ctx} id={m.id} />)}><Pencil /></button>{' '}<button className="icon-btn" onClick={() => del(m)}><Trash2 /></button></td></tr>; })
           : <Empty cols={8} text="No maintenance cases logged." />}</tbody></table></div></div>
   </>;
 }

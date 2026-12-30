@@ -1,4 +1,4 @@
-ASSETDESK v3.3 — Python backend + React app (Vite)
+ASSETDESK v4.0 — Python backend + React app (Vite)
 
 RUN (no Node.js needed: the React app is already built into static/)
 1. Install Python 3.8 or newer (see requirements.txt).
@@ -28,7 +28,7 @@ Every assignment, shift, stock transaction, maintenance record and product added
 the user who made it, shown as "by ..." in the logs and in the reports.
 
 DAILY ACTIVITY ENTRY (sidebar > Daily Entry, every login)
-   Name, activity date (today or earlier) and Declare (None / Leave / Week off). Nine activity tabs: Class,
+   Name, activity date (today or earlier) and Declare (None / Leave / Week off). Eight activity tabs:
    Seminar / Work Shop, Marketing Support, Course Preparation, Self Learning / Knowledge Sharing, Faculty
    Development, Travelling Time, Others, Raise Complaint. Each entry has Time from / Time to (HH:MM; the next
    entry starts where the last one ended, day starts 09:00), Worked at (Center / College / Corporate / Work from
@@ -47,6 +47,17 @@ CUPBOARDS, SHELVES AND BOXES (Inventory > "Cupboards & shelves" tab)
    detail), with Print and Excel (one sheet per cupboard + an "All cupboards" sheet). Staff can add and edit;
    only an admin can delete a cupboard, shelf or box. Also under Reports > "Storage (cupboards)".
    Saved in MongoDB collections "storage" and "storeItems" (or data/data.json).
+
+IMPORT EXCEL INTO A CUPBOARD OR SHELF (Inventory > "Cupboards & shelves" > "Import Excel")
+   The button beside "Add shelf" uses the Shelf and Box columns of the sheet (new shelves and boxes are created; an empty
+   Shelf means the same shelf as the row above). The button on a shelf puts every row on that shelf. Only "Item name" is
+   required. Every row is checked and listed first; nothing is saved until you press "Add rows". Rows with a problem and
+   rows already stored there are skipped. An admin can tick "Also add each row to the Products list" to give each item
+   its own product ID. "Download template" gives an empty sheet with the right columns.
+
+FIELD CHECKS
+   A red star marks a required field. Mistakes are shown under the field when you press Save. The server checks again.
+   Class entries saved before v4.0 stay in the database and in that day's list, but not in the Daily activity report.
 
 IMPORT PRODUCTS (Inventory > "Import Excel / JSON")
    The popup shows the columns, an Excel template to download and a JSON example. Upload a .xlsx, .json or
@@ -116,8 +127,9 @@ frontend/                React source code (Vite project):
   src/App.jsx            App shell: login check, sidebar menu, pages, basket, modals.
   src/api.js             Calls to the Python backend (/api/...).
   src/utils.js           Shared helpers (money, dates, icons, drag & drop, dead-stock maths).
+  src/validate.js        Field checks used by the forms.
   src/style.css          Styling.
   src/components/        ui.jsx (buttons, tags, modal, form fields), modals.jsx (all forms),
-                         devices.jsx, dragdrop.jsx (basket, drop zones, lab systems), trash.jsx (Trash + reports)
+                         shelfimport.jsx (Excel into a cupboard), devices.jsx, dragdrop.jsx (basket, drop zones, lab systems), trash.jsx (Trash + reports)
   src/pages/             One file per screen: Dashboard, Inventory, Maintenance, Transactions, Assignments,
                          Requests, Employees, EmployeeDetail, Locations, LocationDetail, Reports, Settings, Login

@@ -1,17 +1,17 @@
 import { createContext, useContext, useState, useRef } from 'react';
+import { ChevronDown, CircleAlert, Star as StarIcon, X } from 'lucide-react';
+import { daysTo, iconFor, showStar } from '../utils';
 
 // App puts a function here that opens the device details popup; any device name can call it
 export const DeviceCtx = createContext(null);
 
-export const Star = ({ a }) => showStar(a) ? <span className="w-star" title="Under warranty">★</span> : null;
+export const Star = ({ a }) => showStar(a) ? <span className="w-star" title="Under warranty"><StarIcon /></span> : null;
 
 export function DeviceLink({ a, children }) {
   const show = useContext(DeviceCtx);
   if (!show || !a || !a.id) return <>{children || a.name}<Star a={a} /></>;
   return <><button type="button" className="asset-link" title="Show details" onClick={e => { e.stopPropagation(); show(a.id); }}>{children || a.name}</button><Star a={a} /></>;
 }
-
-import { daysTo, iconFor, showStar } from '../utils';
 
 export function Switch({ on, onChange, disabled, labels = ['Working', 'Not working'] }) {
   return <button type="button" className={'switch' + (on ? ' on' : '')} disabled={disabled} onClick={() => onChange(!on)} title={on ? 'Click to mark ' + labels[1].toLowerCase() : 'Click to mark ' + labels[0].toLowerCase()}>
@@ -21,7 +21,7 @@ export function Switch({ on, onChange, disabled, labels = ['Working', 'Not worki
 export const By = ({ name }) => name ? <span className="by">by {name}</span> : null;
 
 // invoice file: a "View invoice" button that shows the file (image or PDF) in a popup
-export function FileLink({ f, label = '👁 View invoice', thumb, className = '' }) {
+export function FileLink({ f, label = 'View invoice', thumb, className = '' }) {
   const [open, setOpen] = useState(false);
   if (!f) return null;
   const url = '/api/uploads/' + f.id, isPdf = /\.pdf$/i.test(f.id);
@@ -30,8 +30,8 @@ export function FileLink({ f, label = '👁 View invoice', thumb, className = ''
       : <button type="button" className="file-link" title={f.name} onClick={e => { e.stopPropagation(); setOpen(true); }}>{label}</button>}
     {open && <div className="invoice-view" onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) setOpen(false); }}>
       <div className="invoice-box">
-        <div className="invoice-head"><b>📎 {f.name}</b><span><a className="btn" href={url} target="_blank" rel="noopener noreferrer">Open in new tab</a>
-          <button type="button" className="btn" onClick={() => setOpen(false)}>× Close</button></span></div>
+        <div className="invoice-head"><b>{f.name}</b><span><a className="btn" href={url} target="_blank" rel="noopener noreferrer">Open in new tab</a>
+          <button type="button" className="btn" onClick={() => setOpen(false)}>Close</button></span></div>
         {isPdf ? <iframe title={f.name} src={url} /> : <img src={url} alt={f.name} />}
       </div>
     </div>}
@@ -57,8 +57,8 @@ export function AssetName({ a, sep = ' ' }) {
 
 export function Empty({ cols, text }) { return <tr><td colSpan={cols} className="empty">{text}</td></tr>; }
 
-export function PageHead({ eyebrow, title, text, children }) {
-  return <div className="page-head"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{text}</p></div>{children && <div className="actions">{children}</div>}</div>;
+export function PageHead({ title, text, children }) {
+  return <div className="page-head"><div><h1>{title}</h1><p>{text}</p></div>{children && <div className="actions">{children}</div>}</div>;
 }
 
 export function Stat({ color, title, icon, value, foot }) {
@@ -75,22 +75,37 @@ export function MultiSelect({ options, value, onToggle, placeholder }) {
   const ref = useRef();
   const label = value.length ? options.filter(([k]) => value.includes(k)).map(([, t]) => t).join(', ') : placeholder;
   return <div className="msel" ref={ref}>
-    <button type="button" className={'field msel-btn' + (value.length ? '' : ' ph')} onClick={() => setOpen(o => !o)}><span>{label}</span><span>▾</span></button>
+    <button type="button" className={'field msel-btn' + (value.length ? '' : ' ph')} onClick={() => setOpen(o => !o)}><span>{label}</span><ChevronDown /></button>
     {open && <div className="msel-menu">{options.map(([k, t]) => <label key={k} className="msel-opt"><input type="checkbox" checked={value.includes(k)} onChange={() => onToggle(k)} /><span>{t}</span></label>)}</div>}
   </div>;
 }
 
-export function Modal({ title, onClose, onSave, saveText = 'Save', children, wide, foot }) {
-  return <div className="modal-backdrop show" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div className={'modal' + (wide ? ' wide' : '')}>
-      <div className="modal-head"><h3>{title}</h3><button className="close" onClick={onClose}>×</button></div>
+// check: the useCheck() of the form. Save is refused while a field has an error, and pressed once only.
+// A form does not close on a click outside it, so typed values are not lost by accident.
+export function Modal({ title, onClose, onSave, saveText = 'Save', children, wide, foot, check, keepOpen }) {
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (busy || (check && !check.ok())) return;
+    setBusy(true);
+    try { await onSave(); } finally { setBusy(false); }
+  };
+  return <div className="modal-backdrop show" onClick={e => { if (e.target === e.currentTarget && !onSave && !keepOpen) onClose(); }}>
+    <div className={'modal' + (wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
+      <div className="modal-head"><h3>{title}</h3><button className="close" title="Close" aria-label="Close" onClick={onClose}><X /></button></div>
       <div className="modal-content">{children}</div>
-      <div className="modal-foot">{foot || <><button className="btn" onClick={onClose}>Cancel</button>{onSave && <button className="btn primary" onClick={onSave}>{saveText}</button>}</>}</div>
+      <div className="modal-foot">{check && check.count > 0 && <span className="foot-left form-errors" role="alert"><CircleAlert />Correct the {check.count === 1 ? 'highlighted field' : check.count + ' highlighted fields'}</span>}
+        {foot || <><button className="btn" onClick={onClose}>Cancel</button>{onSave && <button className="btn primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : saveText}</button>}</>}</div>
     </div>
   </div>;
 }
 
-export function Field({ label, full, children, id }) { return <div className={'form-group' + (full ? ' full' : '')}><label id={id}>{label}</label>{children}</div>; }
+// "Name *" in a label shows the red required star
+export const Label = ({ text }) => typeof text === 'string' && text.includes(' *') ? <>{text.replace(' *', '')}<span className="req-star" title="Required"> *</span></> : <>{text}</>;
+
+export function Field({ label, full, children, id, error, hint }) {
+  return <div className={'form-group' + (full ? ' full' : '') + (error ? ' invalid' : '')}><label id={id}><Label text={label} /></label>{children}
+    {error ? <small className="f-err" role="alert">{error}</small> : hint ? <small className="f-hint">{hint}</small> : null}</div>;
+}
 
 export function useForm(init) {
   const [f, setF] = useState(init);

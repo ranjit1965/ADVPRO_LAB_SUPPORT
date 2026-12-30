@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { Download, FileText, RotateCcw } from 'lucide-react';
 import { enc } from '../api';
 
 import { DropZone } from './dragdrop';
 import { AssetName, DeviceLink, Empty, Field, Modal, yearsText } from './ui';
 
+import { isDate, need, useCheck } from '../validate';
 import { money, muted, pct, place, spanText, trashTotals } from '../utils';
 
 export function TrashModal({ ctx, ids }) {
@@ -11,16 +13,17 @@ export function TrashModal({ ctx, ids }) {
   const items = db.assets.filter(a => ids.includes(a.id) && a.status !== 'Dead');
   const [reason, setReason] = useState('Not working / end of life');
   const [dt, setDt] = useState(ctx.state.today);
+  const check = useCheck({ reason: need(reason, 'Reason', 300), dt: isDate(dt, 'Date', { required: true, max: ctx.state.today }) });
   const save = async () => {
     if (await ctx.run('POST', 'trash', { assetIds: items.map(a => a.id), reason, date: dt })) ctx.setBasket(b => b.filter(x => !ids.includes(x)));
   };
   if (!items.length) return <Modal title="Move to Trash" onClose={ctx.close}><p>Those products are already in Trash.</p></Modal>;
-  return <Modal title={'Move ' + items.length + ' product' + (items.length === 1 ? '' : 's') + ' to Trash'} onClose={ctx.close} onSave={save} saveText="🗑 Mark dead">
+  return <Modal title={'Move ' + items.length + ' product' + (items.length === 1 ? '' : 's') + ' to Trash'} onClose={ctx.close} onSave={save} saveText="Mark dead" check={check}>
     <div className="notice">These products will be marked <b>Dead</b>, taken off any employee or system and kept in the Trash list with their lifetime record.</div>
     <div className="trash-list">{items.map(a => <div key={a.id}><b>{a.name}</b> <small>{a.id} · {place(a)}</small></div>)}</div>
     <div className="form-grid">
-      <Field label="Reason"><input value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Motherboard failure, beyond repair" /></Field>
-      <Field label="Dead on"><input type="date" value={dt} onChange={e => setDt(e.target.value)} /></Field>
+      <Field label="Reason *" error={check.err('reason')}><input value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Motherboard failure, beyond repair" /></Field>
+      <Field label="Dead on *" error={check.err('dt')}><input type="date" max={ctx.state.today} value={dt} onChange={e => setDt(e.target.value)} /></Field>
     </div>
   </Modal>;
 }
@@ -39,7 +42,7 @@ export function LifeReport({ ctx, id }) {
   const moves = db.movements.filter(m => m.assetId === id);
   const reps = db.maintenance.filter(m => m.assetId === id);
   const row = (k, v) => <tr><th>{k}</th><td>{v}</td></tr>;
-  return <Modal wide title={'Lifetime report · ' + a.id} onClose={ctx.close} onSave={() => window.print()} saveText="🖨 Print / Save PDF">
+  return <Modal wide title={'Lifetime report · ' + a.id} onClose={ctx.close} onSave={() => window.print()} saveText="Print / Save PDF">
     <div className="print-area report">
       <div className="rep-head"><div><h2>{a.name}</h2><p>{a.id} · {a.category} · {[a.brand, a.model].filter(Boolean).join(' ') || '—'} · Serial {a.serial || '—'}</p></div><div className="rep-stamp">DEAD STOCK</div></div>
       <div className="rep-kpis">
@@ -72,7 +75,7 @@ export function LifeReport({ ctx, id }) {
 export function TrashReport({ ctx, list }) {
   const { life } = ctx.state;
   const t = trashTotals(list, life);
-  return <Modal wide title="Dead stock report" onClose={ctx.close} onSave={() => window.print()} saveText="🖨 Print / Save PDF">
+  return <Modal wide title="Dead stock report" onClose={ctx.close} onSave={() => window.print()} saveText="Print / Save PDF">
     <div className="print-area report">
       <div className="rep-head"><div><h2>Dead stock · lifetime and usage report</h2><p>{t.n} product{t.n === 1 ? '' : 's'} in Trash · as of {ctx.state.today}</p></div></div>
       <div className="rep-kpis">
@@ -101,7 +104,7 @@ export function TrashTab({ ctx, dead, all }) {
       <div><small>Purchase value</small><b>{money(t.cost)}</b></div>
       <div><small>Repairs spent</small><b>{money(t.repair)}</b></div>
       <div><small>Average usage</small><b>{t.usage}%</b></div>
-      <div className="trash-actions"><a className="btn" href="/api/reports/trash.xlsx">⇩ Excel</a><button className="btn primary" disabled={!all.length} onClick={() => ctx.open(<TrashReport ctx={ctx} list={list} />)}>▤ Report</button></div>
+      <div className="trash-actions"><a className="btn" href="/api/reports/trash.xlsx"><Download />Excel</a><button className="btn primary" disabled={!all.length} onClick={() => ctx.open(<TrashReport ctx={ctx} list={list} />)}><FileText />Report</button></div>
     </div>
     <div className="table-wrap"><table><thead><tr><th>Product</th><th>Purchased</th><th>Dead on</th><th>Alive</th><th>Cost</th><th>Repairs</th><th>Usage</th><th>Reason</th><th>Actions</th></tr></thead>
       <tbody>{list.length ? list.map(a => { const l = life[a.id] || { days: {} }; return <tr key={a.id}>
@@ -112,7 +115,7 @@ export function TrashTab({ ctx, dead, all }) {
         <td>{l.repairs ? l.repairs + ' · ' + money(l.repairCost) : '—'}</td>
         <td><UsageBar l={l} /></td>
         <td style={{ whiteSpace: 'normal', maxWidth: 220 }}>{a.deadReason || '—'}</td>
-        <td><button className="btn" style={{ padding: '5px 9px', fontSize: 11 }} onClick={() => ctx.open(<LifeReport ctx={ctx} id={a.id} />)}>Life report</button>{ctx.isAdmin && <>{' '}<button className="btn" style={{ padding: '5px 9px', fontSize: 11 }} onClick={() => restore(a)}>↺ Restore</button></>}</td>
+        <td><button className="btn" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => ctx.open(<LifeReport ctx={ctx} id={a.id} />)}>Life report</button>{ctx.isAdmin && <>{' '}<button className="btn" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => restore(a)}><RotateCcw />Restore</button></>}</td>
       </tr>; }) : <Empty cols={9} text={all.length ? 'No dead stock matches the search.' : 'Trash is empty. Drag products (or the basket) here to mark them dead.'} />}</tbody></table></div>
   </DropZone>;
 }

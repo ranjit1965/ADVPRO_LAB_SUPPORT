@@ -1,3 +1,4 @@
+import { ArrowLeftRight, Check, Pencil, Star as StarIcon, Trash2, TriangleAlert } from 'lucide-react';
 import { AssignModal, ProductModal } from './modals';
 import { TrashModal } from './trash';
 import { AssetName, By, CondTag, DeviceLink, Empty, FileLink, Modal, Star, StatusTag, Warranty } from './ui';
@@ -14,7 +15,7 @@ export function DeviceTable({ ctx, list, withSys, withEmp }) {
   return <div className="table-wrap"><table><thead><tr><th>Device</th><th>Asset ID</th><th>Category</th><th>Serial number</th><th>Status</th><th>Condition</th><th>Warranty</th><th>Location</th>{withSys && <th>System</th>}{withEmp && <th>Assigned to</th>}<th>Actions</th></tr></thead>
     <tbody>{list.length ? list.map(x => <tr key={x.id}><td><AssetName a={x} /></td><td>{x.id}</td><td>{x.category}</td><td>{x.serial || '—'}</td><td><StatusTag s={x.status} /></td><td><CondTag c={x.condition} /></td><td><Warranty a={x} /></td><td>{x.location}</td>
       {withSys && <td>{sysOf(x.id)?.name || '—'}</td>}{withEmp && <td>{x.employee || '—'}</td>}
-      <td><div className="row-actions"><button className="btn" onClick={() => ctx.open(<ProductModal ctx={ctx} id={x.id} />)}>✎ Edit</button><button className="icon-btn" title="Assign / shift" onClick={() => ctx.open(<AssignModal ctx={ctx} id={x.id} />)}>⇄</button></div></td></tr>)
+      <td><div className="row-actions"><button className="btn" onClick={() => ctx.open(<ProductModal ctx={ctx} id={x.id} />)}><Pencil />Edit</button><button className="icon-btn" title="Assign / shift" onClick={() => ctx.open(<AssignModal ctx={ctx} id={x.id} />)}><ArrowLeftRight /></button></div></td></tr>)
       : <Empty cols={9 + (withSys ? 1 : 0) + (withEmp ? 1 : 0)} text="No devices registered." />}</tbody></table></div>;
 }
 
@@ -36,12 +37,12 @@ export function DeviceModal({ ctx, id, onClose }) {
   const l = life && life[a.id];
   return <Modal wide title="Device details" onClose={onClose} foot={<>
     <button className="btn" onClick={onClose}>Close</button>
-    {!dead && <button className="btn" onClick={() => ctx.open(<ProductModal ctx={ctx} id={a.id} />)}>✎ Edit</button>}
+    {!dead && <button className="btn" onClick={() => ctx.open(<ProductModal ctx={ctx} id={a.id} />)}><Pencil />Edit</button>}
     {!dead && (broken
-      ? <button className="btn" disabled={repair} title={repair ? 'Resolve the open maintenance case first' : ''} onClick={() => setCond('Working')}>✓ Mark working</button>
-      : <button className="btn warn" onClick={() => setCond('Not Working')}>⚠ Not working</button>)}
-    {underWarranty(a) && <button className="btn" title="The gold star marks products under warranty" onClick={() => ctx.run('POST', 'products/' + encodeURIComponent(a.id) + '/star', { on: !!a.starOff })}>{a.starOff ? '★ Show star' : '☆ Remove star'}</button>}
-    {!dead && <button className="btn danger-solid" onClick={() => ctx.open(<TrashModal ctx={ctx} ids={[a.id]} />)}>🗑 Dead</button>}
+      ? <button className="btn" disabled={repair} title={repair ? 'Resolve the open maintenance case first' : ''} onClick={() => setCond('Working')}><Check />Mark working</button>
+      : <button className="btn warn" onClick={() => setCond('Not Working')}><TriangleAlert />Not working</button>)}
+    {underWarranty(a) && <button className="btn" title="The gold star marks products under warranty" onClick={() => ctx.run('POST', 'products/' + encodeURIComponent(a.id) + '/star', { on: !!a.starOff })}><StarIcon />{a.starOff ? 'Show star' : 'Remove star'}</button>}
+    {!dead && <button className="btn danger-solid" onClick={() => ctx.open(<TrashModal ctx={ctx} ids={[a.id]} />)}><Trash2 />Dead</button>}
   </>}>
     <div className="dv-head">{a.photo ? <FileLink f={a.photo} thumb className="dv-photo" /> : <div className="asset-icon dv-icon">{iconFor(a.category)}</div>}
       <div><h2>{a.name}<Star a={a} /></h2><p>{a.id} · {a.category} · {[a.brand, a.model].filter(Boolean).join(' ') || '—'}</p>

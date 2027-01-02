@@ -172,13 +172,12 @@ export function EmployeeModal({ ctx, id }) {
   const { db } = ctx.state;
   const p = db.people.find(x => x.id === id) || {};
   const [f, , bind] = useForm({ id: p.id, name: p.name, dept: p.dept, location: p.location || '', role: p.role, phone: p.phone, email: p.email, branch: p.branch });
-  const shared = p.src ? (db.employeeSource || {}).fields || {} : null; // lives in the Daily Entry database
-  const locked = ctx.state.employeeLocked || []; // shown here, changed only in the Daily Entry app
+  const shared = p.src ? (db.employeeSource || {}).fields || {} : null; // comes from the Daily Entry database: shown here, changed only there
   const other = db.people.filter(x => x.id !== id);
   const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
   const check = useCheck(p.src ? {} : { id: id ? '' : idCode(f.id, 'Employee ID') || (other.some(x => same(x.id, f.id)) ? 'This employee ID is already used' : ''),
     name: need(f.name, 'Full name', 80) || (other.some(x => same(x.name, f.name)) ? 'An employee with this name already exists' : ''), dept: need(f.dept, 'Department', 60) });
-  const save = () => ctx.run(id ? 'PUT' : 'POST', id ? 'employees/' + enc(id) : 'employees', shared ? { ...f, was: p } : f);
+  const save = () => ctx.run(id ? 'PUT' : 'POST', id ? 'employees/' + enc(id) : 'employees', shared ? { location: f.location } : f);
   return <Modal title={id ? 'Edit employee' : 'Add employee'} onClose={ctx.close} onSave={save} check={check}>
     <div className="form-grid">
       <Field label="Employee ID *" error={check.err('id')}><input {...bind('id')} readOnly={!!id} placeholder="EMP004" /></Field>
@@ -186,8 +185,8 @@ export function EmployeeModal({ ctx, id }) {
       {(!shared || p.dept) && <Field label="Department *" error={check.err('dept')}><input {...bind('dept')} readOnly={!!shared} placeholder="IT / HR / Accounts" /></Field>}
       {id ? <Field label="Location"><select {...bind('location')}><option value="">No location</option>{db.labs.map(l => <option key={l}>{l}</option>)}</select></Field>
         : <Field label="Location"><input readOnly value="None (a new employee has no location; set it later with Edit)" /></Field>}
-      {shared && [['role', 'Designation / role'], ['phone', 'Phone'], ['email', 'Email'], ['branch', 'Branch / location in Daily Entry']].filter(([k]) => shared[k]).map(([k, l]) => <Field key={k} label={l}><input {...bind(k)} maxLength={120} readOnly={locked.includes(k)} /></Field>)}
-      {shared && <p className="f-hint full">This employee is shared with the Daily Entry Report app. The phone number is saved there too. Change the grey fields in that app.</p>}
+      {shared && [['role', 'Designation / role'], ['phone', 'Phone'], ['email', 'Email'], ['branch', 'Branch / location in Daily Entry']].filter(([k]) => shared[k]).map(([k, l]) => <Field key={k} label={l}><input {...bind(k)} readOnly /></Field>)}
+      {shared && <p className="f-hint full">This employee comes from the Daily Entry Report app. Only the location is kept here; the grey fields are changed in that app.</p>}
     </div>
   </Modal>;
 }

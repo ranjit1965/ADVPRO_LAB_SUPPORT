@@ -1080,6 +1080,11 @@ def _check_entry(db, e, ignore_id=None):
     for k, label in ACTIVITY_REQUIRED[e["activity"]].items():
         if not s(e["fields"].get(k)):
             raise ApiError("%s is required" % label)
+    who = s(e["fields"].get("faculty"))
+    if who and not any(p["name"] == who and not p.get("old") for p in db["people"]):
+        before = next((x for x in db["dailyEntries"] if x["id"] == ignore_id), None) if ignore_id else None
+        if not before or before["fields"].get("faculty") != who:  # somebody who has left stays in the entries made before
+            raise ApiError("Choose the faculty name from the list")
     for k, label in ENTRY_NUMBERS.items():
         if s(e["fields"].get(k)):
             check_whole(e["fields"][k], label, 0, 99999)
@@ -1244,7 +1249,7 @@ def add_dropdown_value(db, key, body):
 
 def entry_details(e):
     f = e.get("fields", {})
-    order = ["vpnPlace", "college", "dept", "section", "yop", "course", "session", "topic", "students", "courseName",
+    order = ["faculty", "vpnPlace", "college", "dept", "section", "yop", "course", "session", "topic", "students", "courseName",
              "complaintId", "complaintBy", "complaintDate", "sortStatus", "sortDate", "maintPlace", "maintWork", "maintProducts", "semType", "role", "mktType", "totalCalls",
              "fresh", "gradeA", "gradeBplus", "gradeBminus", "gradeC", "gradeNR", "database", "slType", "sessionType", "materialType",
              "quantity", "stored", "details", "fdType", "fromPlace", "toPlace", "mode", "purpose", "heading",
@@ -1536,10 +1541,8 @@ def monthly_xlsx(db, qs):
 
 # ----------------------------------------------------------------- employees from the Daily Entry Report database (shared by both apps)
 # On MongoDB the employees always come from there: the people in its "users" collection, the same ones who can sign in. There is
-# nothing to set up. Only an admin's Edit employee writes there, and only the changed contact details of that one record. AssetDesk's normal save rewrites whole collections, so it must never be pointed at that database.
+# nothing to set up. AssetDesk only reads there: names, IDs, roles and contact details are shown as they are and changed in the Daily Entry app. AssetDesk's normal save rewrites whole collections, so it must never be pointed at that database.
 EMPLOYEE_DB = os.environ.get("EMPLOYEE_DB", "").strip() or "daily_entry_repor"
-EMP_FIELDS = [("name", "Full name"), ("id", "Employee ID"), ("dept", "Department"), ("role", "Designation / role"), ("phone", "Phone"),
-              ("email", "Email"), ("branch", "Branch / location"), ("active", "Active / status")]
 EMPLOYEE_SOURCE = {"collection": "users", "fields": {"name": "name", "id": "employeeId", "dept": "", "role": "role", "phone": "phone", "email": "email",
                                                      "branch": "branch", "active": "active"}}
 GONE = {"false", "no", "0", "inactive", "resigned", "relieved", "left", "disabled", "deleted", "terminated", "blocked"}
@@ -1656,59 +1659,6 @@ def apply_employee_source(db):
         ids.add(p["id"])
         people.append(dict(p, old=True))
     db["people"] = people
-
-
-EMP_EDITABLE = {"phone"}  # role, branch and email can decide who gets in and what they see, so they are only changed in the Daily Entry app
-
-
-def employee_locked(db):
-    """Details that are shown here but only changed in the Daily Entry app."""
-    return [k for k in ("dept", "role", "phone", "email", "branch") if k not in EMP_EDITABLE] if employee_source_on(db) else []
-
-
-def employee_shared_save(db, cur, body):
-    """Edit employee: the phone number goes back to the Daily Entry database."""
-    fields, old, new = db["employeeSource"]["fields"], {}, {}
-    was_on_screen = body.get("was") if isinstance(body.get("was"), dict) else cur  # what the form showed when it was opened
-    for k, label in EMP_FIELDS:
-        if k in ("dept", "role", "phone", "email", "branch") and fields.get(k) and k in body and s(body[k]) != s(was_on_screen.get(k)):
-            if k in employee_locked(db):
-                raise ApiError(label + " can only be changed in the Daily Entry app")
-            new[k] = check_text(body[k], label, 120, k == "dept")
-    if not new:
-        return
-    try:
-        coll = _emp_db()[db["employeeSource"]["collection"]]
-        ids = [cur["ref"]]
-        if re.match(r"^[0-9a-f]{24}$", cur["ref"]):
-            from bson import ObjectId
-            ids.append(ObjectId(cur["ref"]))
-        if cur["ref"].isdigit():
-            ids.append(int(cur["ref"]))
-        d = coll.find_one({"_id": {"$in": ids}}, {fields[k]: 1 for k in new})
-        if not d:
-            raise ApiError("This employee is no longer in the Daily Entry database")
-        for k in new:
-            was = d.get(fields[k])
-            if was is not None and (isinstance(was, bool) or not isinstance(was, (str, int, float))):
-                raise ApiError("'%s' is a link to another record there. Change it in the Daily Entry app." % fields[k])
-            if re.sub(r"\s+", " ", s(was))[:120] != s(was_on_screen.get(k)):
-                _EMP.clear()
-                raise ApiError("Someone changed this employee in the Daily Entry app just now. Refresh the page and try again.", 409)
-            old[fields[k]] = was
-        sets = {fields[k]: (int(v) if isinstance(old[fields[k]], int) and re.match(r"^[1-9]\d{0,17}$", v) else v) for k, v in new.items()}
-        # the old values are part of the search, so a change made in the same moment is never overwritten
-        if not coll.update_one(dict(old, _id=d["_id"]), {"$set": sets}).matched_count:
-            raise ApiError("Someone changed this employee in the Daily Entry app just now. Refresh the page and try again.", 409)
-    except ApiError:
-        raise
-    except Exception as e:
-        raise ApiError(_emp_problem(e))
-    cur.update(new)
-    for a in db["assets"]:
-        if a.get("employee") == cur["name"]:
-            a["dept"] = cur["dept"]
-    _EMP.clear()
 
 
 def login_report():
@@ -2789,7 +2739,7 @@ def state(db):
             "nextIds": {"ASSET": next_product_id(db, "ASSET"), "COMPONENT": next_product_id(db, "COMPONENT")},
             "users": [public_user(u) for u in load_users()] if ACTOR.get("role") == "admin" else [],
             "activities": ACTIVITIES, "places": PLACES, "dayStart": DAY_START,
-            "activityRequired": ACTIVITY_REQUIRED, "notPerformance": NOT_PERFORMANCE, "employeesFrom": employee_source_on(db), "employeeLocked": employee_locked(db)}
+            "activityRequired": ACTIVITY_REQUIRED, "notPerformance": NOT_PERFORMANCE, "employeesFrom": employee_source_on(db)}
 
 
 # ----------------------------------------------------------------- reports (shown in the app, exported to Excel)
@@ -3305,7 +3255,6 @@ def handle_api(method, parts, body, qs):
             loc = s(body.get("location"))
             if loc and loc not in db["labs"]:
                 raise ApiError("Unknown location")
-            employee_shared_save(db, cur, body)
             cur["location"] = loc
             res = "Employee updated"
         elif method == "POST" and len(p) == 1:
@@ -3500,7 +3449,7 @@ class Handler(BaseHTTPRequestHandler):
                     if parts == ["login"] and method == "POST":
                         u = check_login(body.get("username"), body.get("password"), self.address())
                         if not u:
-                            raise ApiError("Wrong username or password", 401)
+                            raise ApiError("Wrong User ID or password", 401)
                         token = make_token(u)
                         return self.send(200, {"ok": True, "user": public_user(u)}, extra={
                             "Set-Cookie": "ad_session=%s; Path=/; HttpOnly; SameSite=Strict%s" % (token, self.secure_flag())})

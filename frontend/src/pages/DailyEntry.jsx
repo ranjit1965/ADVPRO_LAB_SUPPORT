@@ -93,11 +93,11 @@ function DETAILS(e) {
   const f = e.fields || {};
   const pick = k => f[k] || '';
   const map = {
-    Class: [pick('college'), pick('dept') + (f.section ? ' ' + f.section : ''), pick('course'), pick('topic'), f.students ? f.students + ' students' : ''],
+    Class: [pick('faculty'), pick('college'), pick('dept') + (f.section ? ' ' + f.section : ''), pick('course'), pick('topic'), f.students ? f.students + ' students' : ''],
     Complaints: [pick('complaintId'), f.complaintBy ? 'by ' + f.complaintBy : '', pick('complaintType'), pick('sortStatus'), f.sortDate ? 'sort out ' + f.sortDate : '', pick('remarks')],
     'Lab Maintenance': [pick('maintPlace'), pick('maintWork'), pick('maintProducts'), pick('remarks')],
     'VPN Assign': [pick('vpnPlace'), pick('college'), pick('courseName'), f.students ? f.students + ' students' : ''],
-    'Seminar / Work Shop': [pick('semType'), pick('role'), pick('college'), pick('dept'), f.students ? f.students + ' students' : ''],
+    'Seminar / Work Shop': [pick('faculty'), pick('semType'), pick('role'), pick('college'), pick('dept'), f.students ? f.students + ' students' : ''],
     'Marketing Support': [pick('mktType'), pick('college'), f.totalCalls ? f.totalCalls + ' calls' : '', pick('fresh')],
     'Course Preparation': [pick('course'), pick('session'), pick('materialType'), pick('details')],
     'Self Learning / Knowledge Sharing': [pick('slType'), pick('course'), pick('session'), pick('details')],
@@ -105,7 +105,7 @@ function DETAILS(e) {
     'Travelling Time': [(f.fromPlace || '') + ' → ' + (f.toPlace || ''), pick('mode'), pick('purpose')],
     Others: [pick('heading'), pick('remarks')],
     'Create Complaint': [pick('raisedBy'), pick('complaintType'), pick('complaintLocation'), pick('complaint')],
-    'Raise Complaint': [pick('raiseLocation'), pick('issueName'), pick('prodLocation'), pick('product') || pick('prodType'), f.solution ? 'Solution: ' + f.solution : '', pick('issueRemarks')],
+    'Raise Complaint': [f.faculty ? 'by ' + f.faculty : '', pick('raiseLocation'), pick('issueName'), pick('prodLocation'), pick('product') || pick('prodType'), f.solution ? 'Solution: ' + f.solution : '', pick('issueRemarks')],
     Troubleshooting: [pick('compFrom'), pick('compName'), pick('workDone')],
     'Tech Support': [pick('techPlace'), pick('productBought'), f.buyQty ? 'Qty ' + f.buyQty : '', pick('techAddress')],
     Repair: [pick('prodLocation'), pick('product'), pick('repairedBy'), pick('remarks')],
@@ -198,12 +198,16 @@ export function DailyEntry({ ctx }) {
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
   });
 
+  // the people of the Daily Entry Report app; somebody who has left stays visible in an older entry
+  const faculty = pickOne('faculty', (db.people || []).filter(x => !x.old).map(x => x.name).sort((a, b) => a.localeCompare(b)));
   const forms = {
     Class: <div className="de-grid">
+      <F label="Faculty name" wide>{faculty}</F>
       <F label="College name" req wide>{sel_('college', 'colleges')}</F><F label="Dept" req>{sel_('dept', 'depts')}</F><F label="Sec">{sel_('section', 'sections')}</F><F label="YOP">{sel_('yop', 'yop')}</F>
       <F label="Course" req wide>{sel_('course', 'courses')}</F><F label="Chapter / Session No.">{inp('session', 'e.g. 4')}</F><F label="Total students">{inp('students', 'Numbers only', 'number')}</F>
       <F label="Topic covered" req full note={cnt('topic')}>{area('topic', 'What did you teach / handle in the lab?')}</F></div>,
     'Seminar / Work Shop': <div className="de-grid">
+      <F label="Faculty name" wide>{faculty}</F>
       <F label="Type" req wide><Seg bad={!!check.err('semType')} value={fld('semType')} options={['Guest Lecture', 'IV / Work Shop', 'Internship']} onChange={v => setFld('semType', v)} />{er('semType')}</F>
       <F label="Role" wide><Seg bad={!!check.err('role')} value={fld('role')} options={['Main Faculty', 'Assistance Faculty']} onChange={v => setFld('role', v)} />{er('role')}</F>
       <F label="College name" req wide>{sel_('college', 'colleges')}</F><F label="Dept" req>{sel_('dept', 'depts')}</F><F label="Sec">{sel_('section', 'sections')}</F><F label="Total students">{inp('students', '', 'number')}</F>
@@ -243,6 +247,7 @@ export function DailyEntry({ ctx }) {
         <small className="de-hint">{fld('sortStatus') === 'Solved' ? 'The day it was solved' : 'The day it will be solved'}</small></F>
       <F label="Remarks" full note={cnt('remarks')}>{area('remarks', 'What was done (optional)')}</F></div>,
     'Raise Complaint': <div className="de-grid">
+      <F label="Raised by (faculty name)" wide>{faculty}</F>
       <F label="Raise complaint location" req wide>{grow('raiseLocation', 'complaintLocations', 'location')}</F>
       <F label="Issue name" req wide>{sel_('issueName', 'issueNames', 'Select the issue')}</F>
       <F label="Product location" wide>{place_('prodLocation', [...LABS, 'Faculty laptop', 'Faculty mouse'], ['prodType', 'product'])}</F>

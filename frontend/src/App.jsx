@@ -43,12 +43,12 @@ export function App() {
   useEffect(() => { try { localStorage.setItem('ad_basket', JSON.stringify(basket)); } catch (e) { /* ignore */ } }, [basket]);
   useEffect(() => { if (state) setBasket(b => b.filter(id => state.db.assets.some(a => a.id === id && a.status !== 'Dead'))); }, [state]);
 
-  const [needLogin, setNeedLogin] = useState(false);
+  const [needLogin, setNeedLogin] = useState(false), [expired, setExpired] = useState(false);
   // after a login (not on a page reload) the pending issues and complaints are shown once
   const load = fresh => api('GET', 'state').then(st => { setState(st); setNeedLogin(false); setError(''); if (fresh && pendingWork(st.db).total) setModal(<PendingModal />); })
     .catch(e => { if (e.status === 401) { setNeedLogin(true); setState(null); } else setError(e.message); });
   useEffect(() => { load(); }, []);
-  const logout = async () => { try { await api('POST', 'logout'); } catch (e) { /* ignore */ } setState(null); setNeedLogin(true); setPage('dashboard'); setDrawer(false); setModal(null); setDevice(null); };
+  const logout = async () => { try { await api('POST', 'logout'); } catch (e) { /* ignore */ } setState(null); setExpired(false); setNeedLogin(true); setPage('dashboard'); setDrawer(false); setModal(null); setDevice(null); };
 
   const toast = (text, bad = false) => { setToastMsg({ text, bad }); clearTimeout(timer.current); timer.current = setTimeout(() => setToastMsg({ text: '' }), bad ? 6000 : 3000); };
   const ctx = {
@@ -61,7 +61,7 @@ export function App() {
     // Send a change to the Python backend; on success refresh everything and close the dialog. Returns true / false.
     run: async (method, path, body) => {
       try { const r = await api(method, path, body); setState(r.state); setModal(null); toast(r.message); return true; }
-      catch (e) { if (e.status === 401) { setState(null); setNeedLogin(true); setModal(null); } toast(e.message, true); return false; }
+      catch (e) { if (e.status === 401) { setState(null); setExpired(true); setNeedLogin(true); setModal(null); } toast(e.message, true); return false; }
     },
     me: state ? state.me : null,
     isAdmin: !!(state && state.me && state.me.role === 'admin'),
@@ -75,7 +75,7 @@ export function App() {
     },
   };
 
-  if (needLogin) return <Login onLogin={() => load(true)} />;
+  if (needLogin) return <Login expired={expired} onLogin={() => load(true)} />;
   if (error) return <div style={{ padding: 40, fontFamily: 'sans-serif' }}><h2>Cannot reach the AssetDesk server</h2><p>{error}</p><p>Start it with <b>python server.py</b> and open <b>http://localhost:8000</b>.</p></div>;
   if (!state) return <div style={{ padding: 40, fontFamily: 'sans-serif', color: '#667085' }}>Loading…</div>;
   const staffBlocked = !ctx.isAdmin && ['people', 'employee', 'labs', 'location', 'reports', 'settings'].includes(page);

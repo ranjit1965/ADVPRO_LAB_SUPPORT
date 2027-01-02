@@ -1,4 +1,4 @@
-ASSETDESK v4.6 — Python backend + React app (Vite)
+ASSETDESK v4.8 — Python backend + React app (Vite)
 
 RUN (no Node.js needed: the React app is already built into static/)
 1. Install Python 3.8 or newer (see requirements.txt).
@@ -77,9 +77,13 @@ MONTHLY REPORT (sidebar > Monthly Report)
 
 EMPLOYEES (on MongoDB: always the people of the Daily Entry Report app, nothing to set up)
    Everybody active in the collection "users" of EMPLOYEE_DB: name, employeeId (or code), role, phone, email, branch. Both databases
-   must be in the same Atlas cluster, and the user in MONGODB_URI needs readWrite on both. Changes made in the Daily Entry app appear
-   within 5 minutes. Edit employee changes the location (kept here) and the phone number (saved there); everything else is changed in
-   the Daily Entry app. Never set MONGODB_URI to that database: AssetDesk rewrites its own collections.
+   must be in the same Atlas cluster, and the user in MONGODB_URI must be able to read there. Changes made in the Daily Entry app appear
+   within 5 minutes. AssetDesk never writes to that database. Only an employee's location is kept here; everything else is changed in the Daily
+   Entry app. The names are the list in Complaints, Assignments, products and the faculty name in Daily Entry (Class, Seminar, Raise
+   Complaint).
+   If you change the Daily Entry app, keep the collection "users" and these field names, or sign-in and the lists stop:
+   userId, passwordHash, name, role, active, employeeId, code, phone, email, branch.
+   Never set MONGODB_URI to that database: AssetDesk rewrites its own collections.
 
 CUPBOARDS, SHELVES AND BOXES (Inventory > "Cupboards & shelves" tab)
    Add a cupboard (name + room), shelves inside it and boxes on a shelf. Add items to a shelf or a box: any item
@@ -164,6 +168,7 @@ data/uploads/            Uploaded invoice files when not using Atlas.
 static/                  The built React app (made by `npm run build`; do not edit by hand).
 frontend/                React source code (Vite project):
   package.json, vite.config.js, index.html
+  public/                Pictures: advpro-banner.png and advpro-logo.png (phones) on the sign-in page, favicon.svg (tab icon).
   src/main.jsx           Starts React.
   src/App.jsx            App shell: login check, sidebar menu, pages, basket, modals.
   src/api.js             Calls to the Python backend (/api/...).

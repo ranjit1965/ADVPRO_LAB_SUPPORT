@@ -1,19 +1,33 @@
 import { useEffect, useState } from 'react';
-import { Boxes } from 'lucide-react';
+import { Eye, EyeOff, LogIn } from 'lucide-react';
 import { api } from '../api';
 
-export function Login({ onLogin }) {
-  const [u, setU] = useState(''), [p, setP] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
-  const [daily, setDaily] = useState(null);
-  useEffect(() => { api('GET', 'login').then(r => setDaily(r.daily)).catch(() => {}); }, []);
-  const [tried, setTried] = useState(false);
-  const submit = async e => { e.preventDefault(); setTried(true); if (!u.trim() || !p) return; setBusy(true); setErr(''); try { await api('POST', 'login', { username: u, password: p }); onLogin(); } catch (x) { setErr(x.message); } setBusy(false); };
-  return <div className="login-wrap"><form className="login-card" onSubmit={submit}>
-    <div className="brand" style={{ padding: '0 0 18px' }}><div className="brand-mark"><Boxes /></div><div><strong style={{ color: 'var(--text)' }}>AssetDesk</strong><small>Office inventory</small></div></div>
-    <h2>Sign in</h2><p>{daily === null ? 'Enter your username and password.' : daily ? 'Use your Daily Entry Report username and password.' : 'Use your AssetDesk account.'}</p>
-    <div className={'form-group' + (tried && !u.trim() ? ' invalid' : '')}><label>Username<span className="req-star"> *</span></label><input value={u} onChange={e => setU(e.target.value)} autoFocus autoComplete="username" />{tried && !u.trim() && <small className="f-err">Username is required</small>}</div>
-    <div className={'form-group' + (tried && !p ? ' invalid' : '')} style={{ marginTop: 12 }}><label>Password<span className="req-star"> *</span></label><input type="password" value={p} onChange={e => setP(e.target.value)} autoComplete="current-password" />{tried && !p && <small className="f-err">Password is required</small>}</div>
-    {err && <div className="login-err">{err}</div>}
-    <button className="btn primary" style={{ width: '100%', justifyContent: 'center', marginTop: 16, padding: 11 }} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-  </form></div>;
+// Same look as the sign-in page of the Daily Entry app. The pictures are in frontend/public.
+export function Login({ onLogin, expired }) {
+  const [u, setU] = useState(''), [p, setP] = useState(''), [show, setShow] = useState(false), [tried, setTried] = useState(false), [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(expired ? 'Session expired. Sign in again.' : '');
+  const [old, setOld] = useState(false); // the old AssetDesk accounts are in use (no MongoDB, or LOGIN_SOURCE=assetdesk)
+  useEffect(() => { api('GET', 'login').then(r => setOld(!r.daily)).catch(() => {}); }, []);
+  const submit = async e => {
+    e.preventDefault(); setTried(true); setErr('');
+    if (!u.trim() || !p) return;
+    setBusy(true);
+    try { await api('POST', 'login', { username: u, password: p }); onLogin(); } catch (x) { setErr(x.message); }
+    setBusy(false);
+  };
+  const noU = tried && !u.trim(), noP = tried && !p;
+  return <div className="login-page">
+    <header><picture><source media="(max-width: 700px)" srcSet="/advpro-logo.png" /><img src="/advpro-banner.png" alt="Advantage Pro, IT training division of Vectra Technosoft Pvt. Ltd." /></picture></header>
+    <main><form className="login-form" onSubmit={submit} noValidate>
+      {err && <div className="login-err" role="alert">{err}</div>}
+      <label htmlFor="login-u">User ID</label>
+      <div><input id="login-u" className={noU ? 'bad' : ''} value={u} onChange={e => setU(e.target.value)} autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false} aria-invalid={noU} />{noU && <small className="f-err">User ID is required</small>}</div>
+      <label htmlFor="login-p">Password</label>
+      <div><span className="login-pw"><input id="login-p" className={noP ? 'bad' : ''} type={show ? 'text' : 'password'} value={p} onChange={e => setP(e.target.value)} autoComplete="current-password" aria-invalid={noP} />
+        <button type="button" aria-label={show ? 'Hide the password' : 'Show the password'} onClick={() => setShow(!show)}>{show ? <EyeOff /> : <Eye />}</button></span>{noP && <small className="f-err">Password is required</small>}</div>
+      <button className="btn primary login-go" disabled={busy}><LogIn />{busy ? 'Signing in…' : 'Sign in'}</button>
+      {old && <small className="login-old">The old AssetDesk accounts are in use.</small>}
+    </form></main>
+    <footer>Last update on : {import.meta.env.VITE_UPDATED}</footer>
+  </div>;
 }

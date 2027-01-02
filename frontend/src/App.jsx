@@ -1,28 +1,32 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeftRight, ArrowUpDown, Boxes, CircleAlert, CircleCheck, ClipboardList, FileText, LayoutDashboard, Mail, MapPin, Settings as SettingsIcon, Users, Wrench } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpDown, Boxes, CalendarRange, CircleAlert, CircleCheck, ClipboardList, FileText, GraduationCap, LayoutDashboard, Mail, MapPin, MessageSquareWarning, Settings as SettingsIcon, Users, Wrench } from 'lucide-react';
 import { api } from './api';
 import { Assignments } from './pages/Assignments';
+import { Complaints } from './pages/Complaints';
 import { DailyEntry } from './pages/DailyEntry';
 import { Dashboard } from './pages/Dashboard';
 import { EmployeeDetail } from './pages/EmployeeDetail';
 import { Employees } from './pages/Employees';
+import { ExamStudents } from './pages/ExamStudents';
 import { Inventory } from './pages/Inventory';
 import { LocationDetail } from './pages/LocationDetail';
 import { Locations } from './pages/Locations';
 import { Login } from './pages/Login';
 import { Maintenance } from './pages/Maintenance';
+import { Monthly } from './pages/Monthly';
 import { Reports } from './pages/Reports';
 import { Requests } from './pages/Requests';
 import { Settings } from './pages/Settings';
 import { Transactions } from './pages/Transactions';
 import { DeviceModal } from './components/devices';
+import { PendingModal, pendingWork } from './components/pending';
 import { Sidebar, Topbar } from './components/shell';
 import { DeviceCtx } from './components/ui';
 
-const MENU = [['dashboard', LayoutDashboard, 'Dashboard'], ['daily', ClipboardList, 'Daily Entry'], ['assets', Boxes, 'Inventory'], ['maintenance', Wrench, 'Maintenance'], ['transactions', ArrowUpDown, 'Stock Transactions'], ['assignments', ArrowLeftRight, 'Assignments & Shifts'], ['requests', Mail, 'Product Requests']];
+const MENU = [['dashboard', LayoutDashboard, 'Dashboard'], ['daily', ClipboardList, 'Daily Entry'], ['monthly', CalendarRange, 'Monthly Report'], ['assets', Boxes, 'Inventory'], ['complaints', MessageSquareWarning, 'Complaints'], ['exams', GraduationCap, 'Exam Students'], ['maintenance', Wrench, 'Maintenance'], ['transactions', ArrowUpDown, 'Stock Transactions'], ['assignments', ArrowLeftRight, 'Assignments & Shifts'], ['requests', Mail, 'Product Requests']];
 const MANAGE = [['people', Users, 'Employees'], ['labs', MapPin, 'Locations'], ['reports', FileText, 'Reports']];
 
-export const PAGES = { daily: DailyEntry, dashboard: Dashboard, assets: Inventory, maintenance: Maintenance, transactions: Transactions, assignments: Assignments, requests: Requests, people: Employees, employee: EmployeeDetail, labs: Locations, location: LocationDetail, reports: Reports, settings: Settings };
+export const PAGES = { daily: DailyEntry, monthly: Monthly, complaints: Complaints, exams: ExamStudents, dashboard: Dashboard, assets: Inventory, maintenance: Maintenance, transactions: Transactions, assignments: Assignments, requests: Requests, people: Employees, employee: EmployeeDetail, labs: Locations, location: LocationDetail, reports: Reports, settings: Settings };
 
 export function App() {
   const [state, setState] = useState(null);
@@ -40,7 +44,8 @@ export function App() {
   useEffect(() => { if (state) setBasket(b => b.filter(id => state.db.assets.some(a => a.id === id && a.status !== 'Dead'))); }, [state]);
 
   const [needLogin, setNeedLogin] = useState(false);
-  const load = () => api('GET', 'state').then(st => { setState(st); setNeedLogin(false); setError(''); })
+  // after a login (not on a page reload) the pending issues and complaints are shown once
+  const load = fresh => api('GET', 'state').then(st => { setState(st); setNeedLogin(false); setError(''); if (fresh && pendingWork(st.db).total) setModal(<PendingModal />); })
     .catch(e => { if (e.status === 401) { setNeedLogin(true); setState(null); } else setError(e.message); });
   useEffect(() => { load(); }, []);
   const logout = async () => { try { await api('POST', 'logout'); } catch (e) { /* ignore */ } setState(null); setNeedLogin(true); setPage('dashboard'); setDrawer(false); setModal(null); setDevice(null); };
@@ -70,7 +75,7 @@ export function App() {
     },
   };
 
-  if (needLogin) return <Login onLogin={load} />;
+  if (needLogin) return <Login onLogin={() => load(true)} />;
   if (error) return <div style={{ padding: 40, fontFamily: 'sans-serif' }}><h2>Cannot reach the AssetDesk server</h2><p>{error}</p><p>Start it with <b>python server.py</b> and open <b>http://localhost:8000</b>.</p></div>;
   if (!state) return <div style={{ padding: 40, fontFamily: 'sans-serif', color: '#667085' }}>Loading…</div>;
   const staffBlocked = !ctx.isAdmin && ['people', 'employee', 'labs', 'location', 'reports', 'settings'].includes(page);

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { ArrowUpDown, DatabaseBackup, Download, Pencil, Plus, Tags, Trash2, Upload, UserCog } from 'lucide-react';
 import { api, enc } from '../api';
 import { NameModal, UserModal, WipeModal } from '../components/modals';
+import { EmployeeSource } from '../components/employeesource';
 import { MultiSelect, PageHead } from '../components/ui';
 import { DropdownPanel } from './DailyEntry';
 import { WIPE, iconFor, muted } from '../utils';
@@ -32,7 +33,7 @@ export function Settings({ ctx }) {
           <select className="field" value={type} onChange={e => setType(e.target.value)}><option>Asset</option><option>Component</option></select><button className="btn primary" onClick={add}>Add</button></div>{tried && catErr && <small className="f-err">{catErr}</small>}
       </div></div>
       <div className="panel"><div className="panel-head"><h3><DatabaseBackup />Data backup</h3><small>Python server storage</small></div><div className="panel-body">
-        <p style={{ color: 'var(--muted)', fontSize: 12, lineHeight: 1.6 }}>Your data is saved in <b>{ctx.state.storage === 'MongoDB Atlas' ? 'MongoDB Atlas' : 'data/data.json'}</b>. Download a backup regularly.</p>
+        <p style={{ color: 'var(--muted)', fontSize: 12, lineHeight: 1.6 }}>Your data is saved in <b>{ctx.state.storage === 'MongoDB Atlas' ? 'MongoDB Atlas' : 'data/data.json'}</b>. Download a backup regularly. Invoice files and exam students lists are not part of it.</p>
         <div className="actions"><a className="btn primary" href="/api/backup"><Download />Download Backup</a><button className="btn" onClick={() => fileRef.current.click()}><Upload />Restore Backup</button><input ref={fileRef} type="file" accept=".json" hidden onChange={restore} /></div>
         <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '20px 0' }} /><button className="btn danger" onClick={reset}>Reset demo data</button>
         <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '20px 0' }} />
@@ -44,6 +45,7 @@ export function Settings({ ctx }) {
       </div></div>
     </div>
     <UsersPanel ctx={ctx} />
+    <EmployeeSource ctx={ctx} />
     <DropdownPanel ctx={ctx} />
     <div className="notice" style={{ marginTop: 16 }}>Data is stored on the computer running server.py. Anyone who can open the server address can use it; for a multi-user office deployment add user logins and run it behind a secure web server.</div>
   </>;

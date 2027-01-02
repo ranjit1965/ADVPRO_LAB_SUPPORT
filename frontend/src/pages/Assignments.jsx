@@ -17,7 +17,7 @@ export function Assignments({ ctx }) {
   const empDevs = p => db.assets.filter(a => a.employee === p.name && a.status !== 'Dead');
   const locDevs = l => db.assets.filter(a => a.location === l && !a.employee && a.status !== 'Dead');
   const dead = db.assets.filter(a => a.status === 'Dead');
-  const tabs = [['labs', 'Labs / Locations', db.labs.length], ['employees', 'Employees', db.people.length], ['inventory', 'Inventory', inv.length], ['trash', 'Trash', dead.length]];
+  const tabs = [['labs', 'Labs / Locations', db.labs.length], ['employees', 'Employees', db.people.filter(p => !p.old).length], ['inventory', 'Inventory', inv.length], ['trash', 'Trash', dead.length]];
   return <>
     <PageHead title="Assignments & Shifts" text="Put products in the basket, open the tab you want, then drag the basket (or one item) onto an employee, a location or Inventory.">
       <button className="btn" onClick={() => ctx.open(<AssignModal ctx={ctx} />)}><ArrowLeftRight />Assign with form</button>
@@ -34,7 +34,7 @@ export function Assignments({ ctx }) {
 
       {tab === 'trash' && <TrashTab ctx={ctx} dead={dead.filter(amatch)} all={dead} />}
 
-      {tab === 'employees' && <div className="card-grid">{db.people.filter(p => match(p.name, p.dept, p.location, ...empDevs(p).map(a => a.name + ' ' + a.id))).map(p => { const d = empDevs(p);
+      {tab === 'employees' && <div className="card-grid">{db.people.filter(p => (!p.old || empDevs(p).length) && match(p.name, p.dept, p.location, ...empDevs(p).map(a => a.name + ' ' + a.id))).map(p => { const d = empDevs(p);
         return <DropZone key={p.id} className="drop-card" onDrop={ids => ctx.move(ids, { type: 'employee', id: p.id })} hint={'Drop to assign to ' + p.name}>
           <div className="drop-card-head"><span className="avatar sm">{p.name.split(' ').map(x => x[0]).join('').slice(0, 2).toUpperCase()}</span><div><strong className={ctx.isAdmin ? 'link' : ''} onClick={() => ctx.isAdmin && ctx.go('employee', p.id)}>{p.name}</strong><small>{p.dept || 'No department'} · {p.location || 'No location'}</small></div><span className="count">{d.length}</span></div>
           <div className="drop-card-body">{d.length ? d.map(a => <Chip key={a.id} a={a} ctx={ctx} />) : <div className="drop-hint">Drop products here to assign</div>}</div>

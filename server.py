@@ -42,7 +42,7 @@ import webbrowser
 from datetime import date
 from xml.sax.saxutils import escape as xml_escape
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, parse_qs, quote, unquote
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE, "static")
@@ -418,8 +418,8 @@ def users_api(method, p, body, me):
 
 
 # Parts of the API only an admin may use (the "Manage" section: employees, locations, reports, settings).
-ADMIN_ONLY = {"employees", "locations", "categories", "systems", "restore", "wipe", "reset", "users", "reports", "backup"}
-STAFF_REPORTS = {"trash", "stock", "storage"}   # reports staff may open from the Trash tab and the Stock Transactions page
+ADMIN_ONLY = {"employees", "locations", "categories", "systems", "restore", "wipe", "reset", "users", "reports", "backup", "employee-source"}
+STAFF_REPORTS = {"trash", "stock", "storage", "complaints"}   # reports staff may open from the Trash tab, Stock Transactions and Complaints
 
 
 # ----------------------------------------------------------------- invoice uploads
@@ -483,6 +483,7 @@ def load_db():
         store_put("data", text)
     db = json.loads(text)
     migrate(db)
+    apply_employee_source(db)
     return db
 
 
@@ -511,7 +512,7 @@ def derive_status(db, a):
 def migrate(d):
     """Bring any older data file up to the current shape. Safe to run many times."""
     for k in ["categories", "people", "assets", "systems", "transactions", "maintenance", "movements", "labs", "requests",
-              "storage", "storeItems", "dailyEntries", "dayStatus"]:
+              "storage", "storeItems", "dailyEntries", "dayStatus", "complaints"]:
         d.setdefault(k, [])
     dd = d.setdefault("dropdowns", {})
     for k, v in DEFAULT_DROPDOWNS.items():
@@ -971,10 +972,12 @@ def storage_xlsx(db, qs):
 
 
 # ----------------------------------------------------------------- daily activity entry
-# The old "Class" activity was removed: entries saved before that stay in the database but are left out of the report.
-ACTIVITIES = ["Seminar / Work Shop", "Marketing Support", "Course Preparation", "Self Learning / Knowledge Sharing",
-              "Faculty Development", "Travelling Time", "Others", "Create Complaint", "Raise Complaint", "Troubleshooting",
-              "Tech Support", "Repair", "Exam Admit"]
+ACTIVITIES = ["Class", "Seminar / Work Shop", "Marketing Support", "Course Preparation", "Self Learning / Knowledge Sharing",
+              "Faculty Development", "Travelling Time", "Others", "Complaints", "Raise Complaint", "Troubleshooting",
+              "Tech Support", "Repair", "Lab Maintenance", "Exam Admit", "VPN Assign"]
+# "Create Complaint" is its own page now (Complaints). Entries saved in the old tab stay in the lists and reports.
+OLD_ACTIVITIES = ["Create Complaint"]
+NOT_PERFORMANCE = ("Others", "Raise Complaint")  # time that is not counted as activity performance
 PLACES = ["Center", "College", "Corporate", "Work from home"]
 DAY_START = "09:00"
 DEFAULT_DROPDOWNS = {  # admin edits these in Settings > Dropdown values
@@ -996,6 +999,7 @@ DEFAULT_DROPDOWNS = {  # admin edits these in Settings > Dropdown values
 }
 OPEN_DROPDOWNS = ("complaintLocations", "techPlaces", "travelPurposes", "examTypes")  # every login may add a value to these from Daily Entry
 ACTIVITY_REQUIRED = {  # field: label, per activity
+    "Class": {"college": "College name", "dept": "Dept", "course": "Course", "topic": "Topic covered"},
     "Seminar / Work Shop": {"semType": "Type", "college": "College name", "dept": "Dept"},
     "Marketing Support": {"mktType": "Marketing type", "college": "College name / Database name", "totalCalls": "Total calls"},
     "Course Preparation": {"course": "Course ID", "details": "Session details"},
@@ -1003,15 +1007,16 @@ ACTIVITY_REQUIRED = {  # field: label, per activity
     "Faculty Development": {"fdType": "Type", "remarks": "Remarks"},
     "Travelling Time": {"fromPlace": "From place", "toPlace": "To place", "mode": "Mode of travel", "purpose": "Purpose"},
     "Others": {"heading": "Heading"},
-    "Create Complaint": {"raisedBy": "Raised by", "complaint": "Complaint", "complaintType": "Type of complaint",
-                         "complaintLocation": "Raised complaint location"},
+    "Complaints": {"complaintId": "Complaint", "sortStatus": "Status", "sortDate": "Sort out date"},
     "Raise Complaint": {"raiseLocation": "Raise complaint location", "issueName": "Issue name"},
     "Troubleshooting": {"compFrom": "Component from", "compName": "Component name", "workDone": "Troubleshoot work"},
     "Tech Support": {"techPlace": "Tech support place", "productBought": "Product bought", "buyQty": "Quantity"},
     "Repair": {"prodLocation": "Product location", "product": "Product name", "repairedBy": "How repaired"},
+    "Lab Maintenance": {"maintPlace": "Maintenance place", "maintProducts": "Products", "maintWork": "Work done"},
     "Exam Admit": {"examType": "Exam type"},
+    "VPN Assign": {"vpnPlace": "Assigned at", "students": "No. of students", "courseName": "Course name"},
 }
-FIELD_MAX = {"workDone": ("Troubleshoot work", 1000)}  # every other field: at most 500 characters
+FIELD_MAX = {"workDone": ("Troubleshoot work", 1000), "maintProducts": ("Products", 3000)}  # every other field: at most 500 characters
 
 
 ENTRY_NUMBERS = {"students": "Total students", "totalCalls": "Total calls", "quantity": "Activity quantity", "gradeA": "Grade A",
@@ -1065,6 +1070,18 @@ def _check_entry(db, e, ignore_id=None):
     for k, label in ENTRY_NUMBERS.items():
         if s(e["fields"].get(k)):
             check_whole(e["fields"][k], label, 0, 99999)
+    if e["activity"] == "VPN Assign":
+        check_whole(e["fields"].get("students"), "No. of students", 1, 99999)
+        if e["fields"]["vpnPlace"] not in ("Center", "College"):
+            raise ApiError("Choose Center or College")
+        if e["fields"]["vpnPlace"] == "College" and not s(e["fields"].get("college")):
+            raise ApiError("College name is required")
+        if e["fields"]["vpnPlace"] == "Center":
+            e["fields"].pop("college", None)
+    if e["activity"] == "Lab Maintenance" and e["fields"]["maintWork"] not in ("Replace", "Cleaning"):
+        raise ApiError("Work done must be Replace or Cleaning")
+    if e["activity"] == "Complaints":
+        _fill_complaint(db, e)
     if e["activity"] == "Tech Support":
         check_whole(e["fields"].get("buyQty"), "Quantity", 1, 99999)
     for k, v in e["fields"].items():
@@ -1093,11 +1110,48 @@ def _entry_from(body, user):
             "issue": "Yes" if body.get("issue") == "Yes" else "No", "issueText": s(body.get("issueText"))[:500]}
 
 
+def _fill_complaint(db, e):
+    """Who complained, the type and the date always come from the complaint itself, not from the form."""
+    f = e["fields"]
+    c = find_complaint(db, f["complaintId"])
+    if f["sortStatus"] not in COMPLAINT_STATUSES:
+        raise ApiError("Choose the status: " + ", ".join(COMPLAINT_STATUSES))
+    check_date(f["sortDate"], "Sort out date", True, future=f["sortStatus"] != "Solved")
+    if f["sortDate"] < c["date"]:
+        raise ApiError("Sort out date cannot be before the complaint date (%s)" % c["date"])
+    f.update(complaintBy=c["employee"], complaintType=c["type"], complaintDate=c["date"])
+
+
+EXAM_LINK = ("examRecord", "examFile", "examCount")
+
+
+def _entry_effects(db, e, body):
+    """What saving an entry does elsewhere: the complaint gets its new status, a students file goes to Exam Students."""
+    if e["activity"] == "Complaints":
+        f = e["fields"]
+        set_complaint_status(find_complaint(db, f["complaintId"]), f["sortStatus"], f["sortDate"], f.get("remarks"))
+    if e["activity"] == "Exam Admit" and body.get("examFile"):
+        r_ = exam_add({"examDate": e["date"], "examType": e["fields"]["examType"], "file": body["examFile"]}, reuse=True)
+        e["fields"].update(examRecord=r_["id"], examFile=r_["name"], examCount=r_["count"])
+
+
+def daily_solve(db, eid):
+    """Takes an issue off the pending list. Any login may do it: whoever fixed it is not always who reported it."""
+    o = next((x for x in db["dailyEntries"] if x["id"] == eid), None)
+    if not o:
+        raise ApiError("Entry not found", 404)
+    o.update(issueSolvedBy=actor(), issueSolvedOn=today())
+    return "Issue marked solved"
+
+
 def daily_add(db, body):
     user = _who(body)
     e = _entry_from(body, user)
+    for k in EXAM_LINK:
+        e["fields"].pop(k, None)
     e["id"] = _next_store_id(db, "DAY", "dailyEntries")
     _check_entry(db, e)
+    _entry_effects(db, e, body)
     e.update(addedBy=actor(), addedOn=today())
     db["dailyEntries"].append(e)
     return "%s %s-%s saved" % (e["activity"], e["timeFrom"], e["timeTo"])
@@ -1112,7 +1166,15 @@ def daily_update(db, eid, body):
     user = next((x for x in load_users() if x["username"] == o["user"]), {"username": o["user"], "name": o.get("userName", "")})
     e = _entry_from(dict(body, date=o["date"]), user)
     e["id"] = eid
+    for k in EXAM_LINK:
+        e["fields"].pop(k, None)
+        if e["activity"] == o["activity"] and k in o["fields"]:
+            e["fields"][k] = o["fields"][k]
     _check_entry(db, e, ignore_id=eid)
+    _entry_effects(db, e, body)
+    if (e["issue"], e["issueText"]) != (o.get("issue"), o.get("issueText")):  # a new issue is pending again
+        o.pop("issueSolvedBy", None)
+        o.pop("issueSolvedOn", None)
     o.update(e, updatedBy=actor(), updatedOn=today())
     return "%s %s-%s updated" % (e["activity"], e["timeFrom"], e["timeTo"])
 
@@ -1169,20 +1231,530 @@ def add_dropdown_value(db, key, body):
 
 def entry_details(e):
     f = e.get("fields", {})
-    order = ["college", "dept", "section", "yop", "course", "session", "students", "semType", "role", "mktType", "totalCalls",
+    order = ["vpnPlace", "college", "dept", "section", "yop", "course", "session", "topic", "students", "courseName",
+             "complaintId", "complaintBy", "complaintDate", "sortStatus", "sortDate", "maintPlace", "maintWork", "maintProducts", "semType", "role", "mktType", "totalCalls",
              "fresh", "gradeA", "gradeBplus", "gradeBminus", "gradeC", "gradeNR", "database", "slType", "sessionType", "materialType",
              "quantity", "stored", "details", "fdType", "fromPlace", "toPlace", "mode", "purpose", "heading",
              "raisedBy", "complaint", "complaintType", "complaintLocation", "raiseLocation", "issueName", "prodLocation", "prodType", "product",
              "solution", "issueRemarks", "compFrom", "compName", "workDone", "techPlace", "productBought", "buyQty", "techAddress",
-             "repairedBy", "examType", "remarks"]
+             "repairedBy", "examType", "examFile", "examCount", "remarks"]
     names = {"semType": "type", "mktType": "type", "slType": "type", "fdType": "type", "gradeA": "A", "gradeBplus": "B+",
              "gradeBminus": "B-", "gradeC": "C", "gradeNR": "NR", "totalCalls": "calls", "stored": "stored at",
              "raisedBy": "raised by", "complaintType": "type", "complaintLocation": "location", "raiseLocation": "location",
              "issueName": "issue", "issueRemarks": "remarks", "prodLocation": "product location", "prodType": "product type",
              "compFrom": "from", "compName": "component", "workDone": "work done", "techPlace": "place", "productBought": "bought",
-             "buyQty": "quantity", "techAddress": "address", "repairedBy": "repaired", "examType": "exam"}
+             "buyQty": "quantity", "techAddress": "address", "repairedBy": "repaired", "examType": "exam",
+             "vpnPlace": "at", "courseName": "course", "complaintId": "complaint", "complaintBy": "given by", "complaintDate": "given on",
+             "sortStatus": "status", "sortDate": "sort out date", "maintPlace": "place", "maintWork": "work", "maintProducts": "products",
+             "examFile": "students file", "examCount": "students"}
     parts = [("%s: %s" % (names.get(k, k), f[k])) for k in order if s(f.get(k))]
     return "; ".join(parts)
+
+
+# ----------------------------------------------------------------- complaints (their own page; worked on from Daily Entry > Complaints)
+COMPLAINT_STATUSES = ["Pending", "In progress", "Solved"]
+COMPLAINT_BY = ["Faculty", "MIS", "Admin", "HR", "Counsellor"]
+COMPLAINT_TYPES = ["Components", "Devices", "Inventory changes"]
+
+
+def find_complaint(db, cid):
+    c = next((x for x in db["complaints"] if x["id"] == cid), None)
+    if not c:
+        raise ApiError("Complaint not found", 404)
+    return c
+
+
+def _complaint_from(db, body, old=None):
+    name = check_text(body.get("employee"), "Employee name", 80, True)
+    p = find_person(db, name=name)
+    if not p and (not old or old["employee"] != name):
+        raise ApiError("Choose the employee from the list")
+    c = {"raisedBy": s(body.get("raisedBy")), "employee": name, "location": s(body.get("location")), "type": s(body.get("type")),
+         "details": check_text(body.get("details"), "Complaint details", 2000, True)}
+    if c["raisedBy"] not in COMPLAINT_BY:
+        raise ApiError("Raised by is required")
+    if c["location"] not in ("Center", "College"):
+        raise ApiError("Choose the complaint location: Center or College")
+    if c["type"] not in COMPLAINT_TYPES:
+        raise ApiError("Choose the type of complaint")
+    if c["details"].endswith("Complaint:"):
+        raise ApiError("Write what the complaint is after the employee details")
+    if p:
+        c.update(empId=p["id"], dept=p.get("dept", ""))
+    return c
+
+
+def complaint_add(db, body):
+    c = _complaint_from(db, body)
+    c.update(id=_next_store_id(db, "COM", "complaints"), date=check_date(body.get("date") or today(), "Complaint date", True), status="Pending",
+             sortDate="", solvedBy="", note="", by=actor(), byUser=ACTOR.get("username", ""), createdOn=today())
+    db["complaints"].append(c)
+    return "Complaint %s created" % c["id"]
+
+
+def complaint_update(db, cid, body):
+    c = find_complaint(db, cid)
+    if c.get("byUser") != ACTOR.get("username") and ACTOR["role"] != "admin":
+        raise ApiError("Only the person who created it or an admin can edit a complaint", 403)
+    c.update(_complaint_from(db, body, c), date=check_date(body.get("date") or c["date"], "Complaint date", True), updatedBy=actor(), updatedOn=today())
+    return "Complaint %s updated" % cid
+
+
+def set_complaint_status(c, status, day, note):
+    c.update(status=status, sortDate=day or "", note=s(note) or c.get("note", ""), solvedBy=actor() if status == "Solved" else "",
+             statusBy=actor(), statusOn=today())
+
+
+# ----------------------------------------------------------------- exam students (their own collection, never sent with the page data)
+EXAM_TYPES = {".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+              ".csv": "text/csv; charset=utf-8"}
+EXAM_DIR = os.path.join(DATA_DIR, "exams")
+EXAM_MANUAL = ["Student name", "Register no.", "Phone", "Email", "College", "Exam / course", "Exam time"]
+MAX_STUDENTS, MAX_COLUMNS = 5000, 60
+
+
+def exam_table(name, raw):
+    """(columns, rows) of a students sheet. Any column names are fine; title lines above the header row are skipped."""
+    ext = os.path.splitext(name.lower())[1]
+    if ext in (".xlsx", ".xlsm"):
+        rows = [r_ for _, r_ in read_xlsx_rows(raw, dates=True)]
+    elif ext == ".csv":
+        import csv
+        rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig", errors="replace"))))
+    else:
+        raise ApiError("Upload an Excel file (.xlsx) or .csv. Old .xls files: open in Excel and Save As .xlsx")
+    rows = [[v if isinstance(v, (int, float)) and not isinstance(v, bool) else s(v)[:500] for v in r_] for r_ in rows]
+    rows = [r_ for r_ in rows if any(s(v) for v in r_)]
+    filled = lambda r_: sum(1 for v in r_ if s(v))
+    if len(rows) < 2:
+        raise ApiError("The file needs a row of column names and at least one student")
+    need = max(filled(r_) for r_ in rows[:20]) * 0.6
+    at = next(i for i, r_ in enumerate(rows[:20]) if filled(r_) >= need)
+    head, rows = rows[at], rows[at + 1:]
+    if not rows:
+        raise ApiError("No students found under the column names")
+    wide = max([len(head)] + [len(r_) for r_ in rows])
+    if wide > MAX_COLUMNS or len(rows) > MAX_STUDENTS:
+        raise ApiError("At most %d students and %d columns per file" % (MAX_STUDENTS, MAX_COLUMNS))
+    grid = [r_ + [""] * (wide - len(r_)) for r_ in rows]
+    cols, used = [], [i for i in range(wide) if (i < len(head) and s(head[i])) or any(s(r_[i]) for r_ in grid)]
+    for i in used:
+        base = label = (s(head[i])[:80] if i < len(head) else "") or "Column %d" % (i + 1)
+        n = 2
+        while label in cols:
+            label, n = "%s (%d)" % (base, n), n + 1
+        cols.append(label)
+    return cols, [[r_[i] for i in used] for r_ in grid]
+
+
+def exam_list():
+    """Every record without its students, newest exam first."""
+    if USE_MONGO:
+        recs = list(mongo()["exam_records"].find({}, {"_id": 0, "data": 0, "rows": 0}))
+    else:
+        recs = [{k: v for k, v in exam_get(f[:-5]).items() if k not in ("data", "rows")} for f in (os.listdir(EXAM_DIR) if os.path.isdir(EXAM_DIR) else []) if f.endswith(".json")]
+    return sorted(recs, key=lambda r_: (r_["examDate"], r_["uploadedAt"]), reverse=True)
+
+
+def exam_get(rid):
+    rec = None
+    if re.match(r"^EX-[0-9a-f]{16}$", rid or ""):
+        if USE_MONGO:
+            rec = mongo()["exam_records"].find_one({"_id": rid}, {"_id": 0})
+        elif os.path.isfile(os.path.join(EXAM_DIR, rid + ".json")):
+            with open(os.path.join(EXAM_DIR, rid + ".json"), encoding="utf-8") as f:
+                rec = json.load(f)
+            rec["data"] = base64.b64decode(rec["data"])
+    if not rec:
+        raise ApiError("Exam record not found", 404)
+    return rec
+
+
+def exam_add(body, reuse=False):
+    """Save one students list: an uploaded file, or students typed on the page. reuse: the same file again gives the saved record."""
+    day = check_date(body.get("examDate"), "Exam date", True)
+    typ = check_text(body.get("examType"), "Exam type", 80, True)
+    if isinstance(body.get("file"), dict):
+        name = re.sub(r'[\x00-\x1f"\\/:*?<>|]', "_", os.path.basename(s(body["file"].get("name"))))[-120:] or "students.xlsx"
+        try:
+            raw = base64.b64decode(s(body["file"].get("data")).split(",")[-1], validate=True)
+        except (ValueError, TypeError):
+            raise ApiError("Could not read the file")
+        if not raw:
+            raise ApiError("The file is empty")
+        if len(raw) > MAX_UPLOAD:
+            raise ApiError("File is larger than %d MB" % (MAX_UPLOAD // (1024 * 1024)))
+        try:
+            cols, rows = exam_table(name, raw)
+        except ApiError:
+            raise
+        except Exception:  # damaged or password-protected workbook: any part of it can fail to parse
+            raise ApiError("The file could not be read. Open it in Excel, save it again as .xlsx and retry.")
+        source = "File"
+    else:
+        given = body.get("students") if isinstance(body.get("students"), list) else []
+        rows = [[check_text(v, EXAM_MANUAL[i], 120) for i, v in enumerate((list(r_) + [""] * len(EXAM_MANUAL))[:len(EXAM_MANUAL)])] for r_ in given if isinstance(r_, list)]
+        rows = [r_ for r_ in rows if any(r_)]
+        if not rows:
+            raise ApiError("Enter at least one student, or choose an Excel file")
+        if len(rows) > MAX_STUDENTS:
+            raise ApiError("At most %d students per list" % MAX_STUDENTS)
+        if any(not r_[0] for r_ in rows):
+            raise ApiError("Student name is required on every row")
+        cols, source = EXAM_MANUAL, "Typed"
+        name = re.sub(r"[^A-Za-z0-9]+", "-", typ).strip("-") + "-students-" + day + ".xlsx"
+        raw = xlsx_bytes([{"title": "Students", "columns": [col(str(i), c) for i, c in enumerate(cols)], "rows": rows}])
+    # typed lists are compared by their rows: the made-up .xlsx differs every time
+    mark = hashlib.sha256(raw if source == "File" else json.dumps(rows).encode("utf-8")).hexdigest()
+    same = next((r_ for r_ in exam_list() if r_["hash"] == mark and r_["examDate"] == day and r_["examType"] == typ), None)
+    if same:
+        if reuse:
+            return same
+        raise ApiError("This list is already saved for %s (%s), uploaded by %s" % (day, typ, same["uploadedBy"]))
+    rec = {"id": "EX-" + secrets.token_hex(8), "examDate": day, "examType": typ, "name": name, "source": source, "columns": cols, "rows": rows,
+           "count": len(rows), "size": len(raw), "hash": mark, "uploadedBy": actor(), "uploadedByUser": ACTOR.get("username", ""),
+           "uploadedOn": today(), "uploadedAt": int(time.time())}
+    if USE_MONGO:
+        from bson.binary import Binary
+        mongo()["exam_records"].insert_one(dict(rec, _id=rec["id"], data=Binary(raw)))
+    else:
+        os.makedirs(EXAM_DIR, exist_ok=True)
+        with open(os.path.join(EXAM_DIR, rec["id"] + ".json"), "w", encoding="utf-8") as f:
+            json.dump(dict(rec, data=base64.b64encode(raw).decode("ascii")), f, ensure_ascii=False)
+    return rec
+
+
+def exam_change(method, p, body):
+    if method == "POST" and p == ["exams"]:
+        r_ = exam_add(body)
+        return {"message": "%d student%s saved" % (r_["count"], "" if r_["count"] == 1 else "s"), "records": exam_list()}
+    if method == "DELETE" and len(p) == 2:
+        if ACTOR["role"] != "admin":
+            raise ApiError("Only an admin can delete exam records", 403)
+        exam_get(p[1])
+        if USE_MONGO:
+            mongo()["exam_records"].delete_one({"_id": p[1]})
+        else:
+            os.remove(os.path.join(EXAM_DIR, p[1] + ".json"))
+        return {"message": "Exam record deleted", "records": exam_list()}
+    raise ApiError("Not found", 404)
+
+
+def exam_export(qs):
+    """All students of the records that match the page filters, in one sheet."""
+    g = lambda k: (qs.get(k) or [""])[0]
+    recs = [r_ for r_ in exam_list() if (not g("year") or r_["examDate"][:4] == g("year")) and (not g("month") or r_["examDate"][5:7] == g("month"))
+            and (not g("date") or r_["examDate"] == g("date")) and (not g("type") or r_["examType"] == g("type")) and (not g("by") or r_["uploadedBy"] == g("by"))]
+    if not recs:
+        raise ApiError("No exam records match these filters")
+    heads, rows = [], []
+    for c in (c for r_ in recs for c in r_["columns"]):
+        if c not in heads:
+            heads.append(c)
+    for r_ in recs:
+        full = exam_get(r_["id"])
+        for st in full["rows"]:
+            one = dict(zip(full["columns"], st))
+            rows.append([r_["examDate"], r_["examType"], r_["uploadedBy"], r_["name"]] + [one.get(h, "") for h in heads])
+    cols = [col("d", "Exam date"), col("t", "Exam type"), col("b", "Uploaded by"), col("f", "File")] + [col(str(i), h) for i, h in enumerate(heads)]
+    return "exam-students-%s.xlsx" % (g("date") or "-".join(x for x in (g("year"), g("month")) if x) or "all"), xlsx_bytes([{"title": "Students", "columns": cols, "rows": rows}])
+
+
+# ----------------------------------------------------------------- monthly report (staff: their own; admin: everyone)
+
+def monthly(db, qs):
+    import calendar
+    month = (qs.get("month") or [""])[0] or today()[:7]
+    if not re.match(r"^20\d{2}-(0[1-9]|1[0-2])$", month):
+        raise ApiError("Choose a month")
+    admin = ACTOR["role"] == "admin"
+    want = (qs.get("user") or [""])[0] if admin else ACTOR["username"]
+    ents = [e for e in db["dailyEntries"] if e["date"][:7] == month]
+    marks = [x for x in db["dayStatus"] if x["date"][:7] == month]
+    people = {u["username"]: u["name"] for u in load_users()}
+    for x in ents + marks:  # a login that was deleted later still counts in its old months
+        people.setdefault(x["user"], x.get("userName") or x["user"])
+    days = calendar.monthrange(int(month[:4]), int(month[5:]))[1]
+    acts = ACTIVITIES + [a for a in OLD_ACTIVITIES if any(e["activity"] == a for e in ents)]
+    out = []
+    for u, name in people.items():
+        if want and u != want:
+            continue
+        mine, st = [e for e in ents if e["user"] == u], {int(x["date"][8:]): x["declare"] for x in marks if x["user"] == u}
+        by, day = {}, {}
+        for e in mine:
+            by[e["activity"]] = by.get(e["activity"], 0) + e.get("minutes", 0)
+            d = int(e["date"][8:])
+            day[d] = day.get(d, 0) + e.get("minutes", 0)
+        count = lambda a: sum(1 for e in mine if e["activity"] == a)
+        total = sum(by.values())
+        other = sum(by.get(a, 0) for a in NOT_PERFORMANCE)
+        out.append({"user": u, "name": name, "days": len(day), "leave": sum(1 for v in st.values() if v == "Leave"), "weekOff": sum(1 for v in st.values() if v == "Week off"),
+                    "entries": len(mine), "minutes": total, "others": other, "performance": total - other, "byActivity": by,
+                    "grid": [("X" if st.get(d) == "Leave" else "W" if st.get(d) == "Week off" else day.get(d, 0)) for d in range(1, days + 1)],
+                    "classes": count("Class"), "students": sum(int(s(e["fields"].get("students")) or 0) for e in mine if e["activity"] == "Class"),
+                    "examStudents": sum(int(e["fields"].get("examCount") or 0) for e in mine if e["activity"] == "Exam Admit"),
+                    "solved": len({e["fields"].get("complaintId") for e in mine if e["activity"] == "Complaints" and e["fields"].get("sortStatus") == "Solved"}),
+                    "issues": sum(1 for e in mine if e.get("issue") == "Yes")})
+    out.sort(key=lambda x: x["name"].lower())
+    return {"month": month, "daysInMonth": days, "activities": acts, "people": out, "users": [[u, n] for u, n in sorted(people.items(), key=lambda x: x[1].lower())] if admin else []}
+
+
+def monthly_xlsx(db, qs):
+    m = monthly(db, qs)
+    hrs = lambda n: round(n / 60.0, 2)
+    days = range(1, m["daysInMonth"] + 1)
+    summary = {"title": "Summary", "columns": [col("n", "Name")] + [col(k, l, "hours") for k, l in (
+        ("d", "Days with entries"), ("x", "Leave (X)"), ("w", "Week off (W)"), ("h", "Total hours"), ("p", "Activity hours"), ("o", "Others hours"),
+        ("c", "Classes"), ("s", "Students taught"), ("e", "Exam students"), ("r", "Complaints solved"), ("i", "Issues faced"))] + [col(a, a + " (hours)", "hours") for a in m["activities"]],
+        "rows": [[x["name"], x["days"], x["leave"], x["weekOff"], hrs(x["minutes"]), hrs(x["performance"]), hrs(x["others"]), x["classes"], x["students"], x["examStudents"],
+                  x["solved"], x["issues"]] + [hrs(x["byActivity"].get(a, 0)) for a in m["activities"]] for x in m["people"]]}
+    grid = {"title": "Day wise hours", "columns": [col("n", "Name")] + [col(str(d), str(d), "hours") for d in days] + [col("t", "Total", "hours")],
+            "rows": [[x["name"]] + [v if isinstance(v, str) else (hrs(v) or "") for v in x["grid"]] + [hrs(x["minutes"])] for x in m["people"]]}
+    who = {x["user"] for x in m["people"]}
+    rep = build_report(db, "daily")
+    names = {x["name"] for x in m["people"]}
+    ents = sorted([e for e in db["dailyEntries"] if e["date"][:7] == m["month"] and e["user"] in who], key=lambda e: (e["date"], e.get("userName", ""), e["timeFrom"]))
+    rows = [[e["date"], e.get("userName") or e["user"], e["timeFrom"], e["timeTo"], hrs(e.get("minutes", 0)), e["activity"], e["place"], entry_details(e),
+             e.get("issue", "No"), e.get("issueText", "")] for e in ents]
+    one = "-" + next(iter(who)) if len(names) == 1 else ""
+    return "monthly-report-%s%s.xlsx" % (m["month"], one), xlsx_bytes([summary, grid, {"title": "All entries", "columns": [dict(c, type="hours" if c["key"] == "hours" else c["type"]) for c in rep["columns"]], "rows": rows}])
+
+
+# ----------------------------------------------------------------- employees from the Daily Entry Report database (shared by both apps)
+# An admin switches it on in Settings > Employees from Daily Entry. Only an admin's Edit employee writes there, and only the changed
+# fields of that one record. AssetDesk's normal save rewrites whole collections, so it must never be pointed at that database.
+EMPLOYEE_DB = os.environ.get("EMPLOYEE_DB", "").strip() or "daily_entry_repor"
+EMP_FIELDS = [  # (our field, label, names it may have there; compared without spaces, case and punctuation)
+    ("name", "Full name", ["fullname", "employeename", "empname", "facultyname", "staffname", "name", "displayname"]),
+    ("id", "Employee ID", ["employeeid", "empid", "facultyid", "staffid", "employeecode", "empcode", "empno", "employeeno", "code", "userid", "id"]),
+    ("dept", "Department", ["department", "dept", "departmentname", "team"]),
+    ("role", "Designation / role", ["designation", "role", "position", "jobtitle", "usertype"]),
+    ("phone", "Phone", ["phone", "mobile", "phonenumber", "mobilenumber", "phoneno", "mobileno", "contact", "contactno"]),
+    ("email", "Email", ["email", "emailid", "mail", "officialemail"]),
+    ("branch", "Branch / location", ["branch", "center", "centre", "location", "branchname", "centername"]),
+    ("active", "Active / status", ["active", "isactive", "status", "employeestatus"]),
+]
+SECRET_FIELD = re.compile(r"pass|pwd|hash|salt|token|secret|otp|pin$|session|aadhaar|aadhar|pan(no|number)?$|bank|account|salary|ifsc", re.I)
+GONE = {"false", "no", "0", "inactive", "resigned", "relieved", "left", "disabled", "deleted", "terminated", "blocked"}
+_EMP = {}  # the last read, kept a few minutes so that not every click asks the other database
+
+
+def employee_source_on(db):
+    return bool((db.get("employeeSource") or {}).get("collection"))
+
+
+def _emp_db():
+    if not USE_MONGO:
+        raise ApiError("This needs MongoDB Atlas: set MONGODB_URI first")
+    if EMPLOYEE_DB == mongo().name:
+        raise ApiError("EMPLOYEE_DB must be the Daily Entry database, not AssetDesk's own database")
+    return mongo().client[EMPLOYEE_DB]
+
+
+def _emp_fields(coll):
+    """Field names of a collection (from a few records), without passwords and other private ones."""
+    keys = {}
+    for d in _emp_db()[coll].find({}).sort("_id", -1).limit(30):
+        for k, v in d.items():
+            if k != "_id" and not SECRET_FIELD.search(k) and not isinstance(v, (dict, list, bytes)):
+                keys[k] = 1
+    return list(keys)
+
+
+def _emp_guess(fields):
+    left, out = {_key(f): f for f in reversed(fields)}, {}
+    for k, _, names in EMP_FIELDS:
+        hit = next((left[n] for n in names if n in left and left[n] not in out.values()), "")
+        out[k] = hit
+    return out
+
+
+def _emp_read(src):
+    """[{name, id, dept, role, phone, email, branch}] of everyone still working there."""
+    use = {k: f for k, f in src["fields"].items() if f}
+    plain = lambda v: "" if v is None or type(v).__name__ in ("ObjectId", "dict", "list", "bytes") else s(v)
+    out, names, ids = [], set(), set()
+    for d in _emp_db()[src["collection"]].find({}, {f: 1 for f in use.values()}).limit(5000):
+        p = {k: re.sub(r"\s+", " ", plain(d.get(f)))[:120] for k, f in use.items()}
+        if not p.get("name") or ("active" in p and p.pop("active").lower() in GONE):
+            continue
+        p["id"], p["ref"] = p.get("id") or str(d["_id"])[-8:], str(d["_id"])
+        if p["id"] in ids:
+            p["id"] += "-" + str(d["_id"])[-4:]
+        if p["name"].lower() in names:  # products are linked by name, so two people cannot share one
+            p["name"] += " (%s)" % p["id"]
+        names.add(p["name"].lower())
+        ids.add(p["id"])
+        p.setdefault("dept", "")
+        out.append(p)
+    return out
+
+
+def _emp_cached(src):
+    mark = json.dumps(src, sort_keys=True)
+    if _EMP.get("mark") != mark or time.time() > _EMP.get("until", 0):
+        try:
+            got, wait, err = _emp_read(src), 300, ""
+        except Exception as e:  # the other database must never stop AssetDesk: keep the employees we already have
+            got, wait, err = None, 60, _emp_problem(e)
+            sys.stderr.write("Employees from %s: %s\n" % (EMPLOYEE_DB, err))
+        _EMP.update(mark=mark, until=time.time() + wait, list=got, error=err)
+    return _EMP["list"]
+
+
+def _emp_problem(e):
+    if isinstance(e, ApiError):
+        return e.message
+    if getattr(e, "code", None) in (13, 8000):
+        return ("AssetDesk's database user has no access to '%s'. In Atlas > Database Access, edit that user and add the specific privilege "
+                "readWrite on %s, wait a minute and try again." % (EMPLOYEE_DB, EMPLOYEE_DB))
+    return "Could not use '%s': %s" % (EMPLOYEE_DB, str(e).split(",")[0][:200])
+
+
+def apply_employee_source(db):
+    """Puts the Daily Entry employees in the people list. The lab / room set here stays; people typed in AssetDesk before are
+    kept and marked old, because products or history may still carry their names."""
+    if not employee_source_on(db):
+        for p in db["people"]:
+            p.pop("old", None)
+        return
+    got = _emp_cached(db["employeeSource"])
+    if not got:
+        return
+    by_id = {p["id"]: p for p in db["people"] if p.get("src")}
+    by_name = {p["name"].lower(): p for p in db["people"]}
+    people, used = [], set()
+    for g in got:
+        cur = by_id.get(g["id"]) or by_name.get(g["name"].lower())
+        if cur is not None and id(cur) in used:
+            cur = None
+        if cur is not None:
+            used.add(id(cur))
+            for a in db["assets"]:  # a new spelling there is followed here
+                if a.get("employee") == cur["name"]:
+                    a["employee"], a["dept"] = g["name"], g["dept"]
+        people.append(dict(g, location=(cur or {}).get("location", ""), src="daily"))
+    holding, ids = {a.get("employee") for a in db["assets"]}, {p["id"] for p in people}
+    for p in db["people"]:
+        if id(p) in used or (p.get("src") and p["name"] not in holding):
+            continue
+        p = {k: v for k, v in p.items() if k != "src"}
+        while p["id"] in ids:
+            p["id"] = "OLD-" + p["id"]
+        ids.add(p["id"])
+        people.append(dict(p, old=True))
+    db["people"] = people
+
+
+def employee_shared_save(db, cur, body):
+    """Edit employee: department, designation, phone, email and branch go back to the Daily Entry database."""
+    fields, old, new = db["employeeSource"]["fields"], {}, {}
+    was_on_screen = body.get("was") if isinstance(body.get("was"), dict) else cur  # what the form showed when it was opened
+    for k, label, _ in EMP_FIELDS:
+        if k in ("dept", "role", "phone", "email", "branch") and fields.get(k) and k in body and s(body[k]) != s(was_on_screen.get(k)):
+            new[k] = check_text(body[k], label, 120, k == "dept")
+    if not new:
+        return
+    try:
+        coll = _emp_db()[db["employeeSource"]["collection"]]
+        ids = [cur["ref"]]
+        if re.match(r"^[0-9a-f]{24}$", cur["ref"]):
+            from bson import ObjectId
+            ids.append(ObjectId(cur["ref"]))
+        if cur["ref"].isdigit():
+            ids.append(int(cur["ref"]))
+        d = coll.find_one({"_id": {"$in": ids}}, {fields[k]: 1 for k in new})
+        if not d:
+            raise ApiError("This employee is no longer in the Daily Entry database")
+        for k in new:
+            was = d.get(fields[k])
+            if was is not None and (isinstance(was, bool) or not isinstance(was, (str, int, float))):
+                raise ApiError("'%s' is a link to another record there. Change it in the Daily Entry app." % fields[k])
+            if re.sub(r"\s+", " ", s(was))[:120] != s(was_on_screen.get(k)):
+                _EMP.clear()
+                raise ApiError("Someone changed this employee in the Daily Entry app just now. Refresh the page and try again.", 409)
+            old[fields[k]] = was
+        sets = {fields[k]: (int(v) if isinstance(old[fields[k]], int) and re.match(r"^[1-9]\d{0,17}$", v) else v) for k, v in new.items()}
+        # the old values are part of the search, so a change made in the same moment is never overwritten
+        if not coll.update_one(dict(old, _id=d["_id"]), {"$set": sets}).matched_count:
+            raise ApiError("Someone changed this employee in the Daily Entry app just now. Refresh the page and try again.", 409)
+    except ApiError:
+        raise
+    except Exception as e:
+        raise ApiError(_emp_problem(e))
+    cur.update(new)
+    for a in db["assets"]:
+        if a.get("employee") == cur["name"]:
+            a["dept"] = cur["dept"]
+    _EMP.clear()
+
+
+def employee_source_info(db, qs):
+    """Settings panel: the collections there, the fields of the chosen one and the first employees as a check."""
+    src = db.get("employeeSource") or {}
+    out = {"db": EMPLOYEE_DB, "on": employee_source_on(db), "labels": [[k, l] for k, l, _ in EMP_FIELDS], "collections": [], "error": ""}
+    try:
+        colls = sorted(c for c in _emp_db().list_collection_names(authorizedCollections=True) if not c.startswith("system."))
+        likely = [c for w in ("facult", "employee", "staff", "user", "member") for c in colls if w in c.lower()]
+        pick = (qs.get("collection") or [""])[0] or src.get("collection") or (likely[0] if likely else "")
+        out.update(collections=colls, collection=pick)
+        if pick:
+            out["available"] = _emp_fields(pick)
+            out["fields"] = dict(src["fields"]) if src.get("collection") == pick else _emp_guess(out["available"])
+            if out["fields"].get("name"):
+                got = _emp_read({"collection": pick, "fields": out["fields"]})
+                out.update(count=len(got), sample=got[:5])
+    except Exception as e:
+        out["error"] = _emp_problem(e)
+    return out
+
+
+def employee_source_save(db, body):
+    if body.get("off"):
+        db["employeeSource"] = {}
+        db["people"] = [{k: v for k, v in p.items() if k not in ("src", "old")} for p in db["people"]]
+        return "AssetDesk keeps its own employee list again"
+    coll = s(body.get("collection"))
+    given = body.get("fields") if isinstance(body.get("fields"), dict) else {}
+    try:
+        if coll not in _emp_db().list_collection_names(authorizedCollections=True):
+            raise ApiError("Choose the collection that holds the employees")
+        known = _emp_fields(coll)
+        src = {"collection": coll, "fields": {k: s(given.get(k)) if s(given.get(k)) in known else "" for k, _, _ in EMP_FIELDS}}
+        if not src["fields"]["name"]:
+            raise ApiError("Choose which field holds the full name")
+        got = _emp_read(src)
+    except ApiError:
+        raise
+    except Exception as e:
+        raise ApiError(_emp_problem(e))
+    if not got:
+        raise ApiError("No employees found in '%s' with these fields" % coll)
+    db["employeeSource"] = src
+    _EMP.clear()
+    apply_employee_source(db)
+    return "%d employees now come from the Daily Entry database" % len(got)
+
+
+def more_get(p, qs):
+    """Reads that are not part of the page data. A tuple is a file to download."""
+    if p == ["exams"]:
+        return {"records": exam_list(), "manual": EXAM_MANUAL}
+    if p == ["exams", "export.xlsx"]:
+        return exam_export(qs)
+    if p[0] == "exams" and len(p) == 2:
+        return {"record": {k: v for k, v in exam_get(p[1]).items() if k != "data"}}
+    if p[0] == "exams" and len(p) == 3 and p[2] == "file":
+        r_ = exam_get(p[1])
+        return r_["name"], bytes(r_["data"])
+    if p == ["monthly"]:
+        return monthly(load_db(), qs)
+    if p == ["monthly.xlsx"]:
+        return monthly_xlsx(load_db(), qs)
+    if p == ["employee-source"]:
+        return employee_source_info(load_db(), qs)
+    return None
 
 
 def set_star(db, asset_id, body):
@@ -1230,8 +1802,41 @@ def _key(h):
     return re.sub(r"[^a-z0-9]", "", str(h).lower())
 
 
-def read_xlsx_rows(raw):
-    """(row number, cell values) of the first sheet of an .xlsx file, with the standard library only."""
+MAX_UNZIPPED = 60 * 1024 * 1024  # a small file can unpack to gigabytes and take the server down
+
+
+def _date_styles(z, names, ns):
+    """The cell styles that show a number as a date or time: {style index: "date" / "time" / "both"}."""
+    import xml.etree.ElementTree as ET
+    if "xl/styles.xml" not in names:
+        return {}
+    root = ET.fromstring(z.read("xl/styles.xml"))
+    custom = {n.get("numFmtId"): n.get("formatCode") or "" for n in root.findall("m:numFmts/m:numFmt", ns)}
+    out = {}
+    for i, xf in enumerate(root.findall("m:cellXfs/m:xf", ns)):
+        fid = xf.get("numFmtId") or "0"
+        code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", custom.get(fid, "")).lower()
+        day = fid in ("14", "15", "16", "17", "22") or bool(re.search("[yd]", code))
+        clock = fid in ("18", "19", "20", "21", "22", "45", "46", "47") or bool(re.search("[hs]", code))
+        if day or clock:
+            out[i] = "both" if day and clock else "date" if day else "time"
+    return out
+
+
+def _excel_when(v, how):
+    from datetime import datetime, timedelta
+    try:
+        d = datetime(1899, 12, 30) + timedelta(seconds=round(float(v) * 86400))
+    except (OverflowError, ValueError):
+        return v
+    if how == "both" and not (d.hour or d.minute or d.second):
+        how = "date"
+    return d.strftime({"date": "%d/%m/%Y", "time": "%H:%M", "both": "%d/%m/%Y %H:%M"}[how])
+
+
+def read_xlsx_rows(raw, dates=False):
+    """(row number, cell values) of the first sheet of an .xlsx file, with the standard library only.
+    With dates, cells formatted as a date or time come back as the text Excel shows (dd/mm/yyyy), not as a number."""
     import xml.etree.ElementTree as ET
     ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     rid = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -1239,7 +1844,10 @@ def read_xlsx_rows(raw):
         z = zipfile.ZipFile(io.BytesIO(raw))
     except zipfile.BadZipFile:
         raise ApiError("That is not a valid Excel .xlsx file (old .xls files: open in Excel and Save As .xlsx)")
+    if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED:
+        raise ApiError("That Excel file is too large when opened. Split it into smaller files.")
     names = z.namelist()
+    when = _date_styles(z, names, ns) if dates else {}
     shared = []
     if "xl/sharedStrings.xml" in names:
         for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("m:si", ns):
@@ -1279,7 +1887,9 @@ def read_xlsx_rows(raw):
                     try:
                         f = float(val)
                         val = int(f) if f.is_integer() else f
-                    except ValueError:
+                        if int(c.get("s") or 0) in when:
+                            val = _excel_when(f, when[int(c.get("s"))])
+                    except (ValueError, OverflowError):
                         pass
             else:
                 val = ""
@@ -2190,7 +2800,7 @@ def state(db):
             "nextIds": {"ASSET": next_product_id(db, "ASSET"), "COMPONENT": next_product_id(db, "COMPONENT")},
             "users": [public_user(u) for u in load_users()] if ACTOR.get("role") == "admin" else [],
             "activities": ACTIVITIES, "places": PLACES, "dayStart": DAY_START,
-            "activityRequired": ACTIVITY_REQUIRED}
+            "activityRequired": ACTIVITY_REQUIRED, "notPerformance": NOT_PERFORMANCE, "employeesFrom": employee_source_on(db)}
 
 
 # ----------------------------------------------------------------- reports (shown in the app, exported to Excel)
@@ -2207,6 +2817,7 @@ REPORTS = [
     ("trash", "Dead stock", "Products in Trash: life span, cost, repairs and usage."),
     ("requests", "Product requests", "Staff requests and the admin decisions."),
     ("daily", "Daily activity", "Everyone's daily entries: date, person, time slot, hours, activity, place, details and issues."),
+    ("complaints", "Complaints", "Every complaint: who gave it, type, details, status and the sort out date."),
     ("storage", "Storage (cupboards)", "Everything kept in cupboards: cupboard, shelf, box, name, quantity, remarks and product details."),
 ]
 REPORT_NAMES = {k: t for k, t, _ in REPORTS}
@@ -2317,12 +2928,17 @@ def build_report(db, kind, qs=None):
         cols = [col("date", "Date", "date"), col("person", "Person"), col("timeFrom", "From"), col("timeTo", "To"),
                 col("hours", "Hours", "number"), col("activity", "Activity"), col("place", "Worked at"),
                 col("details", "Details"), col("issue", "Issue faced"), col("issueText", "Issue details")]
-        ents = sorted([e for e in db["dailyEntries"] if e["activity"] in ACTIVITIES], key=lambda e: (e["date"], e.get("userName", ""), e["timeFrom"]), reverse=True)
+        ents = sorted([e for e in db["dailyEntries"] if e["activity"] in ACTIVITIES + OLD_ACTIVITIES], key=lambda e: (e["date"], e.get("userName", ""), e["timeFrom"]), reverse=True)
         rows = [[e["date"], e.get("userName") or e["user"], e["timeFrom"], e["timeTo"], round(e.get("minutes", 0) / 60.0, 2),
                  e["activity"], e["place"], entry_details(e), e.get("issue", "No"), e.get("issueText", "")] for e in ents]
         rows += [[x["date"], x.get("userName") or x["user"], "", "", 0, x["declare"], "", "Declared by " + x.get("by", ""), "", ""]
                  for x in db["dayStatus"]]
         rows.sort(key=lambda r_: (r_[0], r_[1], r_[2]), reverse=True)
+    elif kind == "complaints":
+        cols = [col("id", "ID"), col("date", "Given on", "date"), col("employee", "Who gave complaint"), col("empId", "Employee ID"),
+                col("raisedBy", "Raised by"), col("dept", "Department"), col("location", "Location"), col("type", "Type"), col("details", "Complaint details"),
+                col("status", "Status"), col("sortDate", "Sort out date", "date"), col("solvedBy", "Solved by"), col("note", "Remarks"), col("by", "Created by")]
+        rows = [[c.get(k["key"], "") for k in cols] for c in reversed(db["complaints"])]
     elif kind == "storage":
         cols = [col(k, l, "date" if k == "addedOn" else "text") for k, l in STORAGE_COLS]
         rows = storage_rows(db, (qs.get("cupboard") or [""])[0] or None)
@@ -2366,7 +2982,7 @@ def xlsx_bytes(reports):
               '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
               '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
               '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
-    style_of = {"money": 2, "number": 3, "pct": 4}
+    style_of = {"money": 2, "number": 3, "pct": 4, "hours": 0}
     used, sheets = set(), []
     for rep in reports:
         title = re.sub(r"[\[\]:*?/\\]", " ", rep["title"])[:31] or "Sheet"
@@ -2380,7 +2996,8 @@ def xlsx_bytes(reports):
             if header:
                 return '<c r="%s" t="inlineStr" s="1"><is><t>%s</t></is></c>' % (ref, xml_escape(str(v)))
             if isinstance(v, (int, float)) and not isinstance(v, bool) and typ in style_of:
-                return '<c r="%s" s="%d"><v>%s</v></c>' % (ref, style_of[typ], repr(float(v)) if isinstance(v, float) else v)
+                style = 0 if typ == "number" and v != int(v) else style_of[typ]  # 1.5 hours must not show as 2
+                return '<c r="%s" s="%d"><v>%s</v></c>' % (ref, style, repr(float(v)) if isinstance(v, float) else v)
             if v == "" or v is None:
                 return ""
             text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(v))
@@ -2578,6 +3195,8 @@ def handle_api(method, parts, body, qs):
             res = daily_update(db, p[1], body)
         elif method == "DELETE" and len(p) == 2:
             res = daily_delete(db, p[1])
+        elif method == "POST" and len(p) == 3 and p[2] == "solve":
+            res = daily_solve(db, p[1])
         elif method == "POST" and p == ["daily", "declare"]:
             res = daily_declare(db, body)
     elif p[0] == "dropdowns" and len(p) == 2 and method == "PUT":
@@ -2618,6 +3237,28 @@ def handle_api(method, parts, body, qs):
                 raise ApiError("You can only cancel your own requests", 403)
             req.update(status="Cancelled", decidedBy=actor(), decidedOn=today())
             res = "Request %s cancelled" % p[1]
+    elif p[0] == "complaints":
+        if method == "POST" and len(p) == 1:
+            res = complaint_add(db, body)
+        elif method == "POST" and len(p) == 3 and p[2] == "status":
+            c = find_complaint(db, p[1])
+            st = s(body.get("status"))
+            if st not in COMPLAINT_STATUSES:
+                raise ApiError("Choose the status: " + ", ".join(COMPLAINT_STATUSES))
+            day = check_date(body.get("sortDate"), "Sort out date", st == "Solved", future=st != "Solved")
+            if day and day < c["date"]:
+                raise ApiError("Sort out date cannot be before the complaint date (%s)" % c["date"])
+            set_complaint_status(c, st, day, check_text(body.get("note"), "Remarks", 500))
+            res = "%s is now %s" % (c["id"], st.lower())
+        elif method == "PUT" and len(p) == 2:
+            res = complaint_update(db, p[1], body)
+        elif method == "DELETE" and len(p) == 2:
+            if ACTOR["role"] != "admin":
+                raise ApiError("Only an admin can delete complaints", 403)
+            db["complaints"].remove(find_complaint(db, p[1]))
+            res = "Complaint deleted"
+    elif p == ["employee-source"] and method == "PUT":
+        res = employee_source_save(db, body)
     elif p == ["assign"] and method == "POST":
         res = assign(db, body)
     elif p == ["trash"] and method == "POST":
@@ -2668,7 +3309,19 @@ def handle_api(method, parts, body, qs):
             sync_repair(db, m["assetId"])
             res = "Maintenance record deleted"
     elif p[0] == "employees":
-        if method == "POST" and len(p) == 1:
+        if employee_source_on(db) and method == "POST" and len(p) == 1:
+            raise ApiError("Employees come from the Daily Entry database: add them there")
+        cur = find_person(db, pid=p[1]) if len(p) == 2 else None
+        if cur and cur.get("src"):  # lives in the Daily Entry database; only the lab / room is kept here
+            if method == "DELETE":
+                raise ApiError("This employee comes from the Daily Entry database: remove them there")
+            loc = s(body.get("location"))
+            if loc and loc not in db["labs"]:
+                raise ApiError("Unknown location")
+            employee_shared_save(db, cur, body)
+            cur["location"] = loc
+            res = "Employee updated"
+        elif method == "POST" and len(p) == 1:
             np = person_from_body(db, dict(body, location=""))  # a new employee starts with no location
             if not np["id"]:
                 raise ApiError("Employee ID is required")
@@ -2887,6 +3540,13 @@ class Handler(BaseHTTPRequestHandler):
                             return self.send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                              {"Content-Disposition": 'attachment; filename="%s"' % name})
                         return self.send(200, dict(build_report(db_, parts[1], qs), ok=True))
+                    out = more_get(parts, qs) if method == "GET" else exam_change(method, parts, body) if parts[0] == "exams" else None
+                    if isinstance(out, tuple):  # (file name, bytes): a download
+                        kind = os.path.splitext(out[0])[1].lower()
+                        return self.send(200, out[1], EXAM_TYPES.get(kind, "application/octet-stream"),
+                                         {"Content-Disposition": "attachment; filename*=UTF-8''" + quote(out[0]), "X-Content-Type-Options": "nosniff"})
+                    if out is not None:
+                        return self.send(200, dict(out, ok=True))
                     if method == "GET" and parts == ["products", "template.xlsx"]:
                         return self.send(200, import_template(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                          {"Content-Disposition": 'attachment; filename="assetdesk-import-template.xlsx"'})

@@ -22,6 +22,7 @@ export function Sidebar({ ctx, menu, manage, active, onLogout, drawer, onClose }
     document.body.classList.add('menu-open');
     return () => { window.removeEventListener('keydown', key); wide.removeEventListener('change', grown); document.body.classList.remove('menu-open'); if (back && back.focus) back.focus(); };
   }, [drawer]);
+  const openComplaints = (ctx.state.db.complaints || []).filter(c => c.status !== 'Solved').length;
   const inManage = manage.some(([k]) => k === active);
   const [open, setOpen] = useState(() => read('ad_menu_manage', '1') === '1');
   const toggle = () => { setSmall(!small); keep('ad_menu_small', small ? '' : '1'); };
@@ -30,7 +31,7 @@ export function Sidebar({ ctx, menu, manage, active, onLogout, drawer, onClose }
     setOpen(!open); keep('ad_menu_manage', open ? '' : '1');
   };
   const item = ([k, Ico, t], sub) => <button key={k} className={'nav-btn' + (sub ? ' sub' : '') + (active === k ? ' active' : '')} aria-current={active === k ? 'page' : undefined} title={t} data-page={k} onClick={() => ctx.go(k)}>
-    <Ico /><span>{t}</span>{k === 'requests' && ctx.pendingRequests > 0 && <b className="nav-badge">{ctx.pendingRequests}</b>}</button>;
+    <Ico /><span>{t}</span>{k === 'requests' && ctx.pendingRequests > 0 && <b className="nav-badge">{ctx.pendingRequests}</b>}{k === 'complaints' && openComplaints > 0 && <b className="nav-badge">{openComplaints}</b>}</button>;
   return <>{drawer && <div className="menu-shade" onClick={onClose} />}<aside className={'sidebar' + (small ? ' small' : '') + (drawer ? ' open' : '')}>
     <div className="brand"><div className="brand-mark"><Boxes /></div><div><strong>AssetDesk</strong><small>Advantage Pro · Advpro</small></div><button ref={closeRef} className="icon-btn menu-close" aria-label="Close the menu" onClick={onClose}><X /></button></div>
     <nav aria-label="Main menu">

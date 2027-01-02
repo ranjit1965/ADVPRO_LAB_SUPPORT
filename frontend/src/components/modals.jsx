@@ -92,7 +92,7 @@ export function ProductModal({ ctx, id }) {
         <div className="year-step"><button type="button" className="btn" title="1 year less" disabled={!f.warrantyYears} onClick={() => stepYears(-1)}>−1</button>
           <b>{f.warrantyYears ? f.warrantyYears + (f.warrantyYears === 1 ? ' year' : ' years') : 'No warranty'}</b>
           <button type="button" className="btn" title="1 year more" disabled={f.warrantyYears >= 20} onClick={() => stepYears(1)}>+1</button></div></Field>
-      {editing && <Field label="Assigned employee (if applicable)"><select {...bind('employee')}><option value="">Not assigned</option>{db.people.map(p => <option key={p.id}>{p.name}</option>)}</select></Field>}
+      {editing && <Field label="Assigned employee (if applicable)"><select {...bind('employee')}><option value="">Not assigned</option>{db.people.filter(p => !p.old || p.name === f.employee).map(p => <option key={p.id}>{p.name}</option>)}</select></Field>}
       <Field label="Notes" full error={err('notes')}><textarea {...bind('notes')} /></Field>
       {editing && (x.addedBy || x.updatedBy) && <div className="form-group full"><small style={{ color: 'var(--muted)' }}>{x.addedBy ? 'Added by ' + x.addedBy + (x.addedOn ? ' on ' + x.addedOn : '') : ''}{x.updatedBy ? ' · last edited by ' + x.updatedBy : ''}</small></div>}
     </div>
@@ -119,7 +119,7 @@ export function AssignModal({ ctx, id, person }) {
       <Field label="Action"><select value={f.action} onChange={e => { const v = e.target.value; setF(o => ({ ...o, action: v, location: v === 'Return to store' ? store : '' })); }}>
         <option>Assign to employee</option><option>Transfer location</option><option>Return to store</option></select></Field>
       <Field label="Effective date *" error={check.err('date')}><input type="date" {...bind('date')} /></Field>
-      {asg && <Field label="Employee *" full error={check.err('person')}><select {...bind('person')}><option value="">Select employee</option>{db.people.map(x => <option key={x.id}>{x.name}</option>)}</select></Field>}
+      {asg && <Field label="Employee *" full error={check.err('person')}><select {...bind('person')}><option value="">Select employee</option>{db.people.filter(x => !x.old || x.name === f.person).map(x => <option key={x.id}>{x.name}</option>)}</select></Field>}
       {a && <Field label="Previous location"><input readOnly value={a.location + (a.employee ? ' · with ' + a.employee : '')} /></Field>}
       {a && <Field label={shift ? 'New location *' : 'New location'} error={check.err('location')}>{asg ? <input readOnly value={p ? (p.location || store) : 'Select an employee'} />
         : <select {...bind('location')}><option value="">Select location</option>{[store, ...db.labs].map(l => <option key={l}>{l}</option>)}</select>}</Field>}
@@ -171,19 +171,22 @@ export function MaintenanceModal({ ctx, id }) {
 export function EmployeeModal({ ctx, id }) {
   const { db } = ctx.state;
   const p = db.people.find(x => x.id === id) || {};
-  const [f, , bind] = useForm({ id: p.id, name: p.name, dept: p.dept, location: p.location || '' });
+  const [f, , bind] = useForm({ id: p.id, name: p.name, dept: p.dept, location: p.location || '', role: p.role, phone: p.phone, email: p.email, branch: p.branch });
+  const shared = p.src ? (db.employeeSource || {}).fields || {} : null; // lives in the Daily Entry database
   const other = db.people.filter(x => x.id !== id);
   const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
-  const check = useCheck({ id: id ? '' : idCode(f.id, 'Employee ID') || (other.some(x => same(x.id, f.id)) ? 'This employee ID is already used' : ''),
+  const check = useCheck(p.src ? { dept: shared.dept && f.dept !== p.dept ? need(f.dept, 'Department', 60) : '' } : { id: id ? '' : idCode(f.id, 'Employee ID') || (other.some(x => same(x.id, f.id)) ? 'This employee ID is already used' : ''),
     name: need(f.name, 'Full name', 80) || (other.some(x => same(x.name, f.name)) ? 'An employee with this name already exists' : ''), dept: need(f.dept, 'Department', 60) });
-  const save = () => ctx.run(id ? 'PUT' : 'POST', id ? 'employees/' + enc(id) : 'employees', f);
+  const save = () => ctx.run(id ? 'PUT' : 'POST', id ? 'employees/' + enc(id) : 'employees', shared ? { ...f, was: p } : f);
   return <Modal title={id ? 'Edit employee' : 'Add employee'} onClose={ctx.close} onSave={save} check={check}>
     <div className="form-grid">
       <Field label="Employee ID *" error={check.err('id')}><input {...bind('id')} readOnly={!!id} placeholder="EMP004" /></Field>
-      <Field label="Full name *" error={check.err('name')}><input {...bind('name')} /></Field>
-      <Field label="Department *" error={check.err('dept')}><input {...bind('dept')} placeholder="IT / HR / Accounts" /></Field>
+      <Field label="Full name *" error={check.err('name')}><input {...bind('name')} readOnly={!!p.src} /></Field>
+      <Field label="Department *" error={check.err('dept')}><input {...bind('dept')} readOnly={!!shared && !shared.dept} placeholder="IT / HR / Accounts" /></Field>
       {id ? <Field label="Location"><select {...bind('location')}><option value="">No location</option>{db.labs.map(l => <option key={l}>{l}</option>)}</select></Field>
         : <Field label="Location"><input readOnly value="None (a new employee has no location; set it later with Edit)" /></Field>}
+      {shared && [['role', 'Designation / role'], ['phone', 'Phone'], ['email', 'Email'], ['branch', 'Branch / location in Daily Entry']].filter(([k]) => shared[k]).map(([k, l]) => <Field key={k} label={l}><input {...bind(k)} maxLength={120} /></Field>)}
+      {shared && <p className="f-hint full">This employee is shared with the Daily Entry Report app. Your changes here are saved in its database too. Change the name or ID in that app.</p>}
     </div>
   </Modal>;
 }

@@ -1,4 +1,4 @@
-ASSETDESK v4.3 — Python backend + React app (Vite)
+ASSETDESK v4.4 — Python backend + React app (Vite)
 
 RUN (no Node.js needed: the React app is already built into static/)
 1. Install Python 3.8 or newer (see requirements.txt).
@@ -33,10 +33,10 @@ Every assignment, shift, stock transaction, maintenance record and product added
 the user who made it, shown as "by ..." in the logs and in the reports.
 
 DAILY ACTIVITY ENTRY (sidebar > Daily Entry, every login)
-   Name, activity date (today or earlier) and Declare (None / Leave / Week off). Thirteen activity tabs:
+   Name, activity date (today or earlier) and Declare (None / Leave / Week off). Sixteen activity tabs: Class,
    Seminar / Work Shop, Marketing Support, Course Preparation, Self Learning / Knowledge Sharing, Faculty
-   Development, Travelling Time, Others, Create Complaint, Raise Complaint, Troubleshooting, Tech Support,
-   Repair, Exam Admit. Each entry has Time from / Time to (HH:MM; the next
+   Development, Travelling Time, Others, Complaints, Raise Complaint, Troubleshooting, Tech Support, Repair,
+   Lab Maintenance, Exam Admit, VPN Assign. Each entry has Time from / Time to (HH:MM; the next
    entry starts where the last one ended, day starts 09:00), Worked at (Center / College / Corporate / Work from
    home), worked hours, the tab's own fields and "Did you face any issue?". Overlapping slots are refused.
    Save (or Ctrl+S), Clear, Delete, Exit. "Entries for the day" lists the day: select a row, then Edit.
@@ -49,6 +49,30 @@ DAILY ACTIVITY ENTRY (sidebar > Daily Entry, every login)
    everyone (any login). Removing values: admin, in Settings. In text boxes Ctrl+A still selects all.
    Repair and Tech Support only record the work; they do not change a product's status or the stock.
    Saved in MongoDB collections "dailyEntries" and "dayStatus".
+
+COMPLAINTS (sidebar > Complaints, every login)
+   Choose the employee: their details fill the text box, then write the complaint. Lab members work on it in
+   Daily Entry > Complaints (status and sort out date), which also updates the complaint. Only the creator or an admin
+   edits it, only an admin deletes it. MongoDB collection "complaints". Entries of the old Create Complaint tab stay in the lists.
+
+PENDING POPUP
+   After each login: complaints that are not solved, and issues ("Did you face any issue?" = Yes, or a Raise Complaint without
+   a solution). "Mark solved" takes an issue off the list.
+
+EXAM STUDENTS (sidebar > Exam Students, every login)
+   Lists from Daily Entry > Exam Admit, files uploaded here, and students typed here. Filter by date, month, year, exam type
+   and person; View shows the sheet, Download gives the original file, "Download all / these records" one Excel file.
+   Kept in MongoDB collection "exam_records" (or data/exams/, which is never pushed to GitHub). Login needed; only an admin deletes.
+   Not part of Settings > Download Backup.
+
+MONTHLY REPORT (sidebar > Monthly Report)
+   Staff see their own month, an admin everyone. Excel has three sheets: Summary, Day wise hours, All entries.
+
+EMPLOYEES SHARED WITH THE DAILY ENTRY REPORT APP (Settings > Employees from Daily Entry Report, admin)
+   Both databases must be in the same Atlas cluster, and the user in MONGODB_URI needs readWrite on both. Choose the collection
+   and its fields, check the names shown, then press "Use these employees". EMPLOYEE_DB in .env / Vercel names the
+   database (default daily_entry_repor). Edit employee saves department and contact details there; names and IDs are
+   changed in the Daily Entry app. Never set MONGODB_URI to that database: AssetDesk rewrites its own collections.
 
 CUPBOARDS, SHELVES AND BOXES (Inventory > "Cupboards & shelves" tab)
    Add a cupboard (name + room), shelves inside it and boxes on a shelf. Add items to a shelf or a box: any item
@@ -68,7 +92,6 @@ IMPORT EXCEL INTO A CUPBOARD OR SHELF (Inventory > "Cupboards & shelves" > "Impo
 
 FIELD CHECKS
    A red star marks a required field. Mistakes are shown under the field when you press Save. The server checks again.
-   Class entries saved before v4.0 stay in the database and in that day's list, but not in the Daily activity report.
 
 IMPORT PRODUCTS (Inventory > "Import Excel / JSON")
    The popup shows the columns, an Excel template to download and a JSON example. Upload a .xlsx, .json or

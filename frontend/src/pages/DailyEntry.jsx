@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, Building2, ClipboardList, Clock, Eraser, GraduationCap, House, List, ListChecks, LogOut, Pencil, Plus, Printer, Save, Trash2 } from 'lucide-react';
-import { enc } from '../api';
+import { Briefcase, Building2, ClipboardList, Clock, Eraser, GraduationCap, House, List, ListChecks, LogOut, Pencil, Plus, Printer, Save, Trash2, Upload, X } from 'lucide-react';
+import { enc, readSheet } from '../api';
 import { Modal, PageHead } from '../components/ui';
 import { useCheck, whole } from '../validate';
+import { underWarranty } from '../utils';
 
 // Daily Activity Entry: each activity of the day with its time slot (lab administration)
 const PLACE_ICONS = { Center: <Building2 />, College: <GraduationCap />, Corporate: <Briefcase />, 'Work from home': <House /> };
@@ -12,8 +13,8 @@ const mins = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? +m
 export const hm = n => { if (!n || n < 0) return '0h'; const h = Math.floor(n / 60), m = n % 60; return (h ? h + 'h' : '') + (m ? (h ? ' ' : '') + m + 'm' : '') || '0h'; };
 const fmtTime = v => { const d = v.replace(/[^0-9]/g, '').slice(0, 4); return d.length > 2 ? d.slice(0, 2) + ':' + d.slice(2) : d; };
 
-const Seg = ({ value, options, onChange, bad }) => <div className={'de-seg' + (bad ? ' bad' : '')}>{options.map(o => <button type="button" key={o} className={value === o ? 'on' : ''} onClick={() => onChange(value === o ? '' : o)}>{o}</button>)}</div>;
-const F = ({ label, req, children, wide, full, note, error }) => <div className={'de-f' + (wide ? ' wide' : '') + (full ? ' full' : '') + (error ? ' invalid' : '')}><label>{label}{req && <span className="de-req"> *</span>}{note && <small className="de-count">{note}</small>}</label>{children}{error && <small className="f-err" role="alert">{error}</small>}</div>;
+export const Seg = ({ value, options, onChange, bad }) => <div className={'de-seg' + (bad ? ' bad' : '')}>{options.map(o => <button type="button" key={o} className={value === o ? 'on' : ''} onClick={() => onChange(value === o ? '' : o)}>{o}</button>)}</div>;
+export const F = ({ label, req, children, wide, full, note, error }) => <div className={'de-f' + (wide ? ' wide' : '') + (full ? ' full' : '') + (error ? ' invalid' : '')}><label>{label}{req && <span className="de-req"> *</span>}{note && <small className="de-count">{note}</small>}</label>{children}{error && <small className="f-err" role="alert">{error}</small>}</div>;
 
 // Where a product is. The names of the Locations page are matched by their number: "Computer Lab 1", "Lab-01" and "Lab 1" are all Lab 1.
 const LABS = ['Lab 1', 'Lab 2', 'Lab 3', 'Lab 4', 'Lab 5'];
@@ -43,8 +44,26 @@ function ProductPick({ items, place, value, onChange, bad }) {
     <option value="__type">Not in the list: type the name…</option></select>;
 }
 
+// Several products of one place: each one chosen is added to the list, one that is not saved can be typed
+function ProductsPick({ items, place, value, onChange, bad }) {
+  const [text, setText] = useState('');
+  if (!place) return <select disabled value=""><option value="">Choose the place first</option></select>;
+  const chosen = value ? value.split('; ') : [];
+  const add = v => { if (v && !chosen.includes(v)) onChange([...chosen, v].join('; ')); };
+  const typed = () => { add(text.replace(/;/g, ',').trim()); setText(''); };
+  const groups = {};
+  items.filter(a => !chosen.includes(productLabel(a))).forEach(a => (groups[a.category || 'Other'] = groups[a.category || 'Other'] || []).push(a));
+  return <>
+    {chosen.length > 0 && <div className="de-chips">{chosen.map(c => { const a = items.find(x => productLabel(x) === c); return <span key={c}><b>{c}</b>{a && <small>{underWarranty(a) ? 'Under warranty' : 'No warranty'}{a.status === 'Repair' ? ' · In repair' : ''}</small>}
+      <button type="button" aria-label={'Remove ' + c} onClick={() => onChange(chosen.filter(x => x !== c).join('; '))}><X /></button></span>; })}</div>}
+    <select className={bad ? 'bad' : undefined} value="" onChange={e => add(e.target.value)}><option value="">{items.length ? 'Add a product (' + items.length + ' here)' : 'No products saved for ' + place + ' yet'}</option>
+      {Object.keys(groups).sort().map(g => <optgroup key={g} label={g}>{groups[g].map(a => <option key={a.id}>{productLabel(a)}</option>)}</optgroup>)}</select>
+    <div className="de-grow"><input value={text} maxLength={120} placeholder="Not in the list? Type the product name" onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); typed(); } }} />
+      <button type="button" className="btn" disabled={!text.trim()} onClick={typed}><Plus />Add</button></div></>;
+}
+
 // Dropdown that grows: + or Ctrl+A (while the dropdown has the focus) saves a new value in the database for everyone
-function GrowSelect({ ctx, list, value, onChange, bad, what }) {
+export function GrowSelect({ ctx, list, value, onChange, bad, what }) {
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -74,6 +93,10 @@ function DETAILS(e) {
   const f = e.fields || {};
   const pick = k => f[k] || '';
   const map = {
+    Class: [pick('college'), pick('dept') + (f.section ? ' ' + f.section : ''), pick('course'), pick('topic'), f.students ? f.students + ' students' : ''],
+    Complaints: [pick('complaintId'), f.complaintBy ? 'by ' + f.complaintBy : '', pick('complaintType'), pick('sortStatus'), f.sortDate ? 'sort out ' + f.sortDate : '', pick('remarks')],
+    'Lab Maintenance': [pick('maintPlace'), pick('maintWork'), pick('maintProducts'), pick('remarks')],
+    'VPN Assign': [pick('vpnPlace'), pick('college'), pick('courseName'), f.students ? f.students + ' students' : ''],
     'Seminar / Work Shop': [pick('semType'), pick('role'), pick('college'), pick('dept'), f.students ? f.students + ' students' : ''],
     'Marketing Support': [pick('mktType'), pick('college'), f.totalCalls ? f.totalCalls + ' calls' : '', pick('fresh')],
     'Course Preparation': [pick('course'), pick('session'), pick('materialType'), pick('details')],
@@ -85,11 +108,11 @@ function DETAILS(e) {
     'Raise Complaint': [pick('raiseLocation'), pick('issueName'), pick('prodLocation'), pick('product') || pick('prodType'), f.solution ? 'Solution: ' + f.solution : '', pick('issueRemarks')],
     Troubleshooting: [pick('compFrom'), pick('compName'), pick('workDone')],
     'Tech Support': [pick('techPlace'), pick('productBought'), f.buyQty ? 'Qty ' + f.buyQty : '', pick('techAddress')],
-    Repair: [pick('prodLocation'), pick('product'), pick('repairedBy')],
-    'Exam Admit': [pick('examType')],
+    Repair: [pick('prodLocation'), pick('product'), pick('repairedBy'), pick('remarks')],
+    'Exam Admit': [pick('examType'), pick('examFile'), f.examCount ? f.examCount + ' students' : ''],
   };
   // an activity that no longer has a tab: show whatever was saved
-  return (map[e.activity] || Object.values(f).map(String)).filter(Boolean).join(' · ') + (e.issue === 'Yes' ? ' · Issue: ' + e.issueText : '');
+  return (map[e.activity] || Object.values(f).map(String)).filter(Boolean).join(' · ') + (e.issue === 'Yes' ? ' · Issue: ' + e.issueText + (e.issueSolvedBy ? ' (solved by ' + e.issueSolvedBy + ')' : '') : '');
 }
 
 export function DailyEntry({ ctx }) {
@@ -103,6 +126,7 @@ export function DailyEntry({ ctx }) {
   const [sel, setSel] = useState(null);
   const blank = () => ({ timeFrom: '', timeTo: '', place: 'Center', fields: {}, issue: 'No', issueText: '' });
   const [f, setF] = useState(blank);
+  const [sheet, setSheet] = useState(null); // students file chosen in Exam Admit: sent together with the entry
   const tabsRef = useRef();
   // on a phone the activity tabs are one row that slides: keep the chosen one in sight
   useEffect(() => { const box = tabsRef.current, on = box && box.querySelector('.on'); if (on && box.scrollWidth > box.clientWidth) box.scrollLeft = on.offsetLeft - box.offsetLeft - (box.clientWidth - on.offsetWidth) / 2; }, [act]);
@@ -124,6 +148,12 @@ export function DailyEntry({ ctx }) {
     if (graded > Number(fld('totalCalls'))) errs.totalCalls = 'The call grades add up to ' + graded + ', more than the total calls';
   }
   if (act === 'Travelling Time' && fld('toPlace') && fld('toPlace') === fld('fromPlace')) errs.toPlace = 'To place must be different from From place';
+  if (act === 'VPN Assign') {
+    errs.students = errs.students || whole(fld('students'), 'No. of students', 1, 99999);
+    if (fld('vpnPlace') === 'College' && !fld('college')) errs.college = 'College name is required';
+  }
+  const comp = act === 'Complaints' ? (db.complaints || []).find(c => c.id === fld('complaintId')) : null;
+  if (comp && fld('sortDate')) errs.sortDate = fld('sortDate') < comp.date ? 'Cannot be before the complaint date' : fld('sortStatus') === 'Solved' && fld('sortDate') > st.today ? 'A solved complaint cannot have a future date' : '';
   if (act === 'Tech Support' && !errs.buyQty) errs.buyQty = whole(fld('buyQty'), 'Quantity', 1, 99999);
   const good = t => mins(t) !== null && mins(t) < 1440 && +t.split(':')[1] < 60;
   const clash = good(from) && good(f.timeTo) && dayEntries.find(e => e.id !== editId && mins(from) < mins(e.timeTo) && mins(e.timeFrom) < mins(f.timeTo));
@@ -145,18 +175,19 @@ export function DailyEntry({ ctx }) {
   const product = (k, placeKey, hasCollege, type) => { const items = productsAt(db.assets || [], fld(placeKey), hasCollege).filter(a => !type || a.category === type);
     return <><ProductPick key={act + fld(placeKey) + editId} items={items} place={fld(placeKey)} value={fld(k)} bad={!!check.err(k)} onChange={v => setFld(k, v)} />{er(k)}</>; };
   const typesAt = place => [...new Set(place ? productsAt(db.assets || [], place, false).map(a => a.category).filter(Boolean) : db.categories || [])].sort();
-  // every complaint saved in the Raise Complaint tab, newest first
-  const complaints = (db.dailyEntries || []).filter(e => e.activity === 'Raise Complaint').sort((a, b) => (b.date + b.timeFrom).localeCompare(a.date + a.timeFrom))
-    .map(e => [e.id, e.date, e.fields.issueName, e.fields.product || e.fields.prodLocation, 'by ' + (e.userName || e.user)].filter(Boolean).join(' · '));
+  // solved ones leave the list, except the one of the entry being edited
+  const openComplaints = (db.complaints || []).filter(c => c.status !== 'Solved' || c.id === fld('complaintId')).slice().reverse();
+  const complaintRows = act === 'Complaints' ? (db.dailyEntries || []).filter(e => e.activity === 'Complaints').sort((a, b) => (b.date + b.timeFrom).localeCompare(a.date + a.timeFrom)) : [];
 
-  const clear = () => { check.reset(); drafts.current = {}; setF(blank()); setEditId(null); setSel(null); };
+  const clear = () => { check.reset(); setSheet(null); drafts.current = {}; setF(blank()); setEditId(null); setSel(null); };
   useEffect(clear, [user, date]);
-  const startEdit = e => { check.reset(); drafts.current = {}; setAct(e.activity); setEditId(e.id); setSel(e.id); setF({ timeFrom: e.timeFrom, timeTo: e.timeTo, place: e.place, fields: { ...e.fields }, issue: e.issue || 'No', issueText: e.issueText || '' }); window.scrollTo(0, 0); };
+  const startEdit = e => { check.reset(); setSheet(null); drafts.current = {}; setAct(e.activity); setEditId(e.id); setSel(e.id); setF({ timeFrom: e.timeFrom, timeTo: e.timeTo, place: e.place, fields: { ...e.fields }, issue: e.issue || 'No', issueText: e.issueText || '' }); window.scrollTo(0, 0); };
   const save = async () => {
     if (declared) return ctx.toast(date + ' is declared as ' + declared.declare + '. Set Declare to None first.', true);
     if (!check.ok()) return;
     if (act === 'Others' && dur > 60 && !confirm('This Others entry is ' + hm(dur) + ' long (more than 1 hour). Others time is not counted as activity performance. Save anyway?')) return;
     const body = { user, date, activity: act, timeFrom: from, timeTo: f.timeTo, place: f.place, fields: f.fields, issue: f.issue, issueText: f.issue === 'Yes' ? f.issueText : '' };
+    if (act === 'Exam Admit' && sheet) body.examFile = sheet;
     const ok = await ctx.run(editId ? 'PUT' : 'POST', editId ? 'daily/' + enc(editId) : 'daily', body);
     if (ok) clear();
   };
@@ -168,6 +199,10 @@ export function DailyEntry({ ctx }) {
   });
 
   const forms = {
+    Class: <div className="de-grid">
+      <F label="College name" req wide>{sel_('college', 'colleges')}</F><F label="Dept" req>{sel_('dept', 'depts')}</F><F label="Sec">{sel_('section', 'sections')}</F><F label="YOP">{sel_('yop', 'yop')}</F>
+      <F label="Course" req wide>{sel_('course', 'courses')}</F><F label="Chapter / Session No.">{inp('session', 'e.g. 4')}</F><F label="Total students">{inp('students', 'Numbers only', 'number')}</F>
+      <F label="Topic covered" req full note={cnt('topic')}>{area('topic', 'What did you teach / handle in the lab?')}</F></div>,
     'Seminar / Work Shop': <div className="de-grid">
       <F label="Type" req wide><Seg bad={!!check.err('semType')} value={fld('semType')} options={['Guest Lecture', 'IV / Work Shop', 'Internship']} onChange={v => setFld('semType', v)} />{er('semType')}</F>
       <F label="Role" wide><Seg bad={!!check.err('role')} value={fld('role')} options={['Main Faculty', 'Assistance Faculty']} onChange={v => setFld('role', v)} />{er('role')}</F>
@@ -198,11 +233,15 @@ export function DailyEntry({ ctx }) {
     Others: <div className="de-grid">
       <F label="Heading" req wide>{sel_('heading', 'othersHeadings', 'Select a heading')}</F><F label="Remarks" wide note={cnt('remarks')}>{area('remarks', 'Describe the activity (optional)')}</F>
       <div className="de-info full"><b>Please note:</b> time entered under Others is not part of activity performance. An Others entry longer than <b>1 hour</b> asks you to confirm before it is saved. Meetings should be entered in <b>Faculty Development</b>.</div></div>,
-    'Create Complaint': <div className="de-grid">
-      <F label="Raised by" req wide>{pickOne('raisedBy', ['Faculty', 'MIS', 'Admin', 'HR', 'Counsellor'])}</F>
-      <F label="Raised complaint location" req wide>{seg('complaintLocation', ['Center', 'College'])}</F>
-      <F label="Choose complaint" req full>{pickOne('complaint', complaints)}{!complaints.length && <small className="de-hint">No complaints yet. Save one in the Raise Complaint tab and it appears here.</small>}</F>
-      <F label="Type of complaint" req full>{seg('complaintType', ['Components', 'Devices', 'Inventory changes'])}</F></div>,
+    Complaints: <div className="de-grid">
+      <F label="Created complaint" req full><select className={cls('complaintId')} value={fld('complaintId')} onChange={e => setFld('complaintId', e.target.value)}><option value="">Select ({openComplaints.length} open)</option>
+        {openComplaints.map(c => <option key={c.id} value={c.id}>{[c.id, c.employee, c.type, c.date].join(' · ')}</option>)}</select>{er('complaintId')}
+        {!openComplaints.length && <small className="de-hint">No open complaints. Create one on the Complaints page and it appears here.</small>}</F>
+      {comp && <div className="de-facts full"><span><small>Who gave complaint</small><b>{comp.employee}</b></span><span><small>Type of complaint</small><b>{comp.type}</b></span><span><small>Given on</small><b>{comp.date}</b></span><span><small>Location</small><b>{comp.location}</b></span><p>{comp.details}</p></div>}
+      <F label="Status" req wide>{seg('sortStatus', ['Pending', 'In progress', 'Solved'])}</F>
+      <F label="Sort out date" req wide><input type="date" className={cls('sortDate')} value={fld('sortDate')} min={comp ? comp.date : undefined} max={fld('sortStatus') === 'Solved' ? st.today : undefined} onChange={e => setFld('sortDate', e.target.value)} />{er('sortDate')}
+        <small className="de-hint">{fld('sortStatus') === 'Solved' ? 'The day it was solved' : 'The day it will be solved'}</small></F>
+      <F label="Remarks" full note={cnt('remarks')}>{area('remarks', 'What was done (optional)')}</F></div>,
     'Raise Complaint': <div className="de-grid">
       <F label="Raise complaint location" req wide>{grow('raiseLocation', 'complaintLocations', 'location')}</F>
       <F label="Issue name" req wide>{sel_('issueName', 'issueNames', 'Select the issue')}</F>
@@ -223,9 +262,23 @@ export function DailyEntry({ ctx }) {
     Repair: <div className="de-grid">
       <F label="Product location" req wide>{place_('prodLocation', [...LABS, 'Outside lab'], ['product'])}</F>
       <F label="Product name" req wide>{product('product', 'prodLocation', false)}</F>
-      <F label="How repaired" req wide>{seg('repairedBy', ['Self', 'Given to shop'])}</F></div>,
+      <F label="How repaired" req wide>{seg('repairedBy', ['Self', 'Given to shop'])}</F>
+      <F label="Remarks" wide note={cnt('remarks')}>{area('remarks', 'Optional')}</F></div>,
+    'Lab Maintenance': <div className="de-grid">
+      <F label="Maintenance place" req wide>{place_('maintPlace', [...LABS, 'Outside lab'], ['maintProducts'])}</F>
+      <F label="Work done" req wide>{seg('maintWork', ['Replace', 'Cleaning'])}</F>
+      <F label="Products" req full><ProductsPick key={fld('maintPlace') + editId} items={productsAt(db.assets || [], fld('maintPlace'), false)} place={fld('maintPlace')} value={fld('maintProducts')} bad={!!check.err('maintProducts')} onChange={v => setFld('maintProducts', v)} />{er('maintProducts')}</F>
+      <F label="Remarks" full note={cnt('remarks')}>{area('remarks', 'Optional')}</F></div>,
     'Exam Admit': <div className="de-grid">
-      <F label="Exam type" req wide>{grow('examType', 'examTypes', 'exam type')}</F></div>,
+      <F label="Exam type" req wide>{grow('examType', 'examTypes', 'exam type')}</F>
+      <F label="Students list (Excel)" wide><div className="de-grow"><label className="btn upload-btn"><Upload />{sheet || fld('examFile') ? 'Change file' : 'Import file'}<input type="file" accept=".xlsx,.xlsm,.csv,.xls" className="sr-only" onChange={e => readSheet(e, st.maxUpload).then(x => x && setSheet(x)).catch(x => ctx.toast(x.message, true))} /></label>
+        <span className="de-file">{sheet ? sheet.name : fld('examFile') ? fld('examFile') + ' (' + fld('examCount') + ' students)' : 'No file chosen'}</span>{sheet && <button type="button" className="btn" aria-label="Remove the file" onClick={() => setSheet(null)}><X /></button>}</div>
+        <small className="de-hint">Optional: the students admitted for this exam. It is kept in Exam Students.</small></F></div>,
+    'VPN Assign': <div className="de-grid">
+      <F label="Assigned at" req wide>{seg('vpnPlace', ['Center', 'College'])}</F>
+      {fld('vpnPlace') === 'College' && <F label="College name" req wide>{sel_('college', 'colleges')}</F>}
+      <F label="No. of students" req>{inp('students', 'Numbers only', 'number')}</F>
+      <F label="Course name" req wide><input className={cls('courseName')} list="vpn-courses" value={fld('courseName')} maxLength={120} placeholder="Type or choose" onChange={e => setFld('courseName', e.target.value)} /><datalist id="vpn-courses">{(dd.courses || []).map(c => <option key={c}>{c}</option>)}</datalist>{er('courseName')}</F></div>,
   };
   const users = ctx.isAdmin && st.users && st.users.length ? st.users : [{ username: me.username, name: me.name }];
   const uname = (users.find(u => u.username === user) || me).name;
@@ -273,6 +326,12 @@ export function DailyEntry({ ctx }) {
           <td>{e.timeFrom}</td><td>{e.timeTo}</td><td>{hm(e.minutes)}</td><td><b>{e.activity}</b></td><td>{e.place}</td><td className="de-det">{DETAILS(e)}</td></tr>)
           : <tr><td colSpan={6} className="empty"><b>No entries for this date yet</b><br /><small>Save your first activity above; it will appear here.</small></td></tr>}</tbody></table></div>
     </div>
+
+    {act === 'Complaints' && <div className="panel de-day">
+      <div className="panel-head"><div><h3><ClipboardList />Complaint entries</h3><small>All lab members, newest first</small></div><button className="btn" onClick={() => ctx.go('complaints')}>Open Complaints</button></div>
+      <div className="table-wrap"><table><thead><tr><th>Entry date</th><th>Lab member</th><th>Complaint</th><th>Who gave complaint</th><th>Type of complaint</th><th>Given on</th><th>Sort out date</th><th>Status</th><th>Remarks</th></tr></thead>
+        <tbody>{complaintRows.length ? complaintRows.map(e => <tr key={e.id}><td>{e.date}</td><td>{e.userName || e.user}</td><td>{e.fields.complaintId}</td><td><b>{e.fields.complaintBy}</b></td><td>{e.fields.complaintType}</td><td>{e.fields.complaintDate}</td><td>{e.fields.sortDate}</td><td>{e.fields.sortStatus}</td><td className="de-det">{e.fields.remarks || '—'}</td></tr>)
+          : <tr><td colSpan={9} className="empty">No complaint entries yet.</td></tr>}</tbody></table></div></div>}
   </div>;
 }
 

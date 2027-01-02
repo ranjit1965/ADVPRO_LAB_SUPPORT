@@ -1,4 +1,4 @@
-ASSETDESK v4.4 — Python backend + React app (Vite)
+ASSETDESK v4.6 — Python backend + React app (Vite)
 
 RUN (no Node.js needed: the React app is already built into static/)
 1. Install Python 3.8 or newer (see requirements.txt).
@@ -13,9 +13,16 @@ WORK ON THE REACT APP (needs Node.js 18 or newer)
    npm run build          -> rebuilds static/ so `python server.py` serves your changes on :8000
    npm run lint           -> checks the code
 
-LOGIN (created on first run; change them in Settings > Users & logins)
-   admin / admin123   full access
-   staff / adv123     no "Manage" section (Employees, Locations, Reports, Settings), cannot delete products.
+LOGIN (on MongoDB: the username and password of the Daily Entry Report app)
+   AssetDesk reads the collection "users" in EMPLOYEE_DB: userId, passwordHash (bcrypt), name, role, active. It never writes there.
+   Role LAB_SUPPORT    admin, full access (other roles: LOGIN_ADMIN_ROLES in .env / Vercel)
+   Every other role    staff. To let only some roles in, set LOGIN_ROLES.
+   Add, block (active: false) or reset a login in the Daily Entry app; AssetDesk follows within a minute.
+   "python server.py" prints how many logins and admins it found. Check that line before you push to Vercel.
+   Nobody can sign in? Set LOGIN_SOURCE=assetdesk (.env, or Vercel and redeploy): the old AssetDesk logins from before v4.5 work
+   again until you remove it. They are still in the "users" collection of AssetDesk's own database.
+   Without MongoDB there are two test accounts: admin / admin123 and staff / adv123.
+   Staff:             no "Manage" section (Employees, Locations, Reports, Settings), cannot delete products.
                       When staff add a product it is sent to the admin as a request (Product Requests page);
                       the product is created only when an admin approves it. Admins add products directly.
 
@@ -68,11 +75,11 @@ EXAM STUDENTS (sidebar > Exam Students, every login)
 MONTHLY REPORT (sidebar > Monthly Report)
    Staff see their own month, an admin everyone. Excel has three sheets: Summary, Day wise hours, All entries.
 
-EMPLOYEES SHARED WITH THE DAILY ENTRY REPORT APP (Settings > Employees from Daily Entry Report, admin)
-   Both databases must be in the same Atlas cluster, and the user in MONGODB_URI needs readWrite on both. Choose the collection
-   and its fields, check the names shown, then press "Use these employees". EMPLOYEE_DB in .env / Vercel names the
-   database (default daily_entry_repor). Edit employee saves department and contact details there; names and IDs are
-   changed in the Daily Entry app. Never set MONGODB_URI to that database: AssetDesk rewrites its own collections.
+EMPLOYEES (on MongoDB: always the people of the Daily Entry Report app, nothing to set up)
+   Everybody active in the collection "users" of EMPLOYEE_DB: name, employeeId (or code), role, phone, email, branch. Both databases
+   must be in the same Atlas cluster, and the user in MONGODB_URI needs readWrite on both. Changes made in the Daily Entry app appear
+   within 5 minutes. Edit employee changes the location (kept here) and the phone number (saved there); everything else is changed in
+   the Daily Entry app. Never set MONGODB_URI to that database: AssetDesk rewrites its own collections.
 
 CUPBOARDS, SHELVES AND BOXES (Inventory > "Cupboards & shelves" tab)
    Add a cupboard (name + room), shelves inside it and boxes on a shelf. Add items to a shelf or a box: any item
@@ -126,7 +133,7 @@ REPORTS (Manage > Reports, admin)
    Transactions (with the current filters) and Trash also have an Excel button. Staff can export Trash and the stock log.
 
 MONGODB ATLAS (optional locally, required on Vercel)
-1. pip install -r requirements.txt          (installs pymongo)
+1. pip install -r requirements.txt          (installs pymongo and bcrypt)
 2. Open .env and replace the example MONGODB_URI with your Atlas connection string (real password in it).
    Optional: change SECRET_KEY to any long random text.
 3. python server.py   ->  it prints "Data is stored in: MongoDB Atlas (database 'assetdesk')".
@@ -144,7 +151,7 @@ Atlas > Network Access. Invoice files are limited to 3 MB on Vercel. Full steps:
 
 FILES
 server.py                Backend: login, roles, all rules, IDs, statuses, assignments, repairs, validation, reports, Excel (.xlsx) export, uploads.
-requirements.txt         Python dependencies (pymongo, only needed for MongoDB Atlas).
+requirements.txt         Python dependencies (pymongo and bcrypt, only needed for MongoDB Atlas).
 .env                     Your settings: MONGODB_URI, MONGODB_DB, SECRET_KEY (private, not pushed to GitHub).
 .env.example             The same file with example values, safe to share.
 api/index.py             Vercel entry point (runs server.py).
@@ -152,7 +159,7 @@ vercel.json              Vercel settings: builds frontend/ into static/, sends /
 data/data.json           Your live inventory data when not using Atlas.
 data/demo_data.json      Demo data used by Settings > Reset demo data.
 data/secret.key          Key that signs login cookies (created on first run).
-data/users.json          Logins (created on first run; passwords stored as salted hashes).
+data/users.json          The two test accounts when not using MongoDB.
 data/uploads/            Uploaded invoice files when not using Atlas.
 static/                  The built React app (made by `npm run build`; do not edit by hand).
 frontend/                React source code (Vite project):

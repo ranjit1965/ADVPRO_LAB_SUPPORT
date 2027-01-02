@@ -173,20 +173,21 @@ export function EmployeeModal({ ctx, id }) {
   const p = db.people.find(x => x.id === id) || {};
   const [f, , bind] = useForm({ id: p.id, name: p.name, dept: p.dept, location: p.location || '', role: p.role, phone: p.phone, email: p.email, branch: p.branch });
   const shared = p.src ? (db.employeeSource || {}).fields || {} : null; // lives in the Daily Entry database
+  const locked = ctx.state.employeeLocked || []; // shown here, changed only in the Daily Entry app
   const other = db.people.filter(x => x.id !== id);
   const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
-  const check = useCheck(p.src ? { dept: shared.dept && f.dept !== p.dept ? need(f.dept, 'Department', 60) : '' } : { id: id ? '' : idCode(f.id, 'Employee ID') || (other.some(x => same(x.id, f.id)) ? 'This employee ID is already used' : ''),
+  const check = useCheck(p.src ? {} : { id: id ? '' : idCode(f.id, 'Employee ID') || (other.some(x => same(x.id, f.id)) ? 'This employee ID is already used' : ''),
     name: need(f.name, 'Full name', 80) || (other.some(x => same(x.name, f.name)) ? 'An employee with this name already exists' : ''), dept: need(f.dept, 'Department', 60) });
   const save = () => ctx.run(id ? 'PUT' : 'POST', id ? 'employees/' + enc(id) : 'employees', shared ? { ...f, was: p } : f);
   return <Modal title={id ? 'Edit employee' : 'Add employee'} onClose={ctx.close} onSave={save} check={check}>
     <div className="form-grid">
       <Field label="Employee ID *" error={check.err('id')}><input {...bind('id')} readOnly={!!id} placeholder="EMP004" /></Field>
       <Field label="Full name *" error={check.err('name')}><input {...bind('name')} readOnly={!!p.src} /></Field>
-      <Field label="Department *" error={check.err('dept')}><input {...bind('dept')} readOnly={!!shared && !shared.dept} placeholder="IT / HR / Accounts" /></Field>
+      {(!shared || p.dept) && <Field label="Department *" error={check.err('dept')}><input {...bind('dept')} readOnly={!!shared} placeholder="IT / HR / Accounts" /></Field>}
       {id ? <Field label="Location"><select {...bind('location')}><option value="">No location</option>{db.labs.map(l => <option key={l}>{l}</option>)}</select></Field>
         : <Field label="Location"><input readOnly value="None (a new employee has no location; set it later with Edit)" /></Field>}
-      {shared && [['role', 'Designation / role'], ['phone', 'Phone'], ['email', 'Email'], ['branch', 'Branch / location in Daily Entry']].filter(([k]) => shared[k]).map(([k, l]) => <Field key={k} label={l}><input {...bind(k)} maxLength={120} /></Field>)}
-      {shared && <p className="f-hint full">This employee is shared with the Daily Entry Report app. Your changes here are saved in its database too. Change the name or ID in that app.</p>}
+      {shared && [['role', 'Designation / role'], ['phone', 'Phone'], ['email', 'Email'], ['branch', 'Branch / location in Daily Entry']].filter(([k]) => shared[k]).map(([k, l]) => <Field key={k} label={l}><input {...bind(k)} maxLength={120} readOnly={locked.includes(k)} /></Field>)}
+      {shared && <p className="f-hint full">This employee is shared with the Daily Entry Report app. The phone number is saved there too. Change the grey fields in that app.</p>}
     </div>
   </Modal>;
 }
@@ -235,25 +236,6 @@ export function WipeModal({ ctx, scopes }) {
 export function locationModal(ctx, old) {
   return <NameModal ctx={ctx} title={old ? 'Edit location' : 'Add location'} label="Location name *" value={old} placeholder="e.g. Computer Lab 3"
     onSave={v => ctx.run(old ? 'PUT' : 'POST', old ? 'locations/' + enc(old) : 'locations', { name: v }).then(ok => { if (ok && old && ctx.page === 'location') ctx.go('location', v.trim()); })} />;
-}
-
-export function UserModal({ ctx, user, onDone }) {
-  const [f, , bind] = useForm({ username: user?.username || '', name: user?.name || '', role: user?.role || 'staff', password: '' });
-  const pw = f.password;
-  const check = useCheck({ username: user ? '' : need(f.username, 'Username', 30) || (/^[a-z0-9._-]{3,30}$/i.test(f.username.trim()) ? '' : '3 to 30 letters, numbers, dot, dash or underscore'),
-    name: need(f.name, 'Display name', 80), password: !pw.trim() ? (user && !pw ? '' : 'Password is required') : pw.trim().length < 6 ? 'Password must have at least 6 characters' : '' });
-  const save = async () => {
-    try { const r = await api(user ? 'PUT' : 'POST', user ? 'users/' + enc(user.username) : 'users', f); onDone(r.users); ctx.close(); ctx.toast(r.message); }
-    catch (e) { ctx.toast(e.message, true); }
-  };
-  return <Modal title={user ? 'Edit user' : 'Add user'} onClose={ctx.close} onSave={save} check={check}>
-    <div className="form-grid">
-      <Field label="Username *" error={check.err('username')}><input {...bind('username')} readOnly={!!user} placeholder="e.g. ravi" /></Field>
-      <Field label="Display name * (shown in logs)" error={check.err('name')}><input {...bind('name')} placeholder="e.g. Ravi Kumar" /></Field>
-      <Field label="Role"><select {...bind('role')}><option value="staff">Staff (no Manage section)</option><option value="admin">Admin (full access)</option></select></Field>
-      <Field label={user ? 'New password (leave blank to keep)' : 'Password * (min 6 characters)'} error={check.err('password')}><input type="password" {...bind('password')} autoComplete="new-password" /></Field>
-    </div>
-  </Modal>;
 }
 
 // Import products from an Excel (.xlsx), JSON or CSV file: shows the format, a template and the result.

@@ -17,8 +17,9 @@ Vercel: api/index.py imports the WSGI "app" defined at the end of this file; ver
 - Stores all inventory data in ./data/data.json (created from ./data/demo_data.json on first run)
 - Every rule (IDs, statuses, assignments, repairs, validation, reports, Excel export) lives here.
 - Reports: GET /api/reports (list), /api/reports/<name> (table as JSON), /api/reports/<name>.xlsx, /api/reports/all.xlsx
-- Login: users are kept in ./data/users.json (passwords stored as salted PBKDF2 hashes).
-  Default accounts on first run: admin / admin123 (full access) and staff / adv123 (no "Manage" section).
+- Login: on MongoDB, people sign in with the userId and password of the Daily Entry Report app (collection "users" in EMPLOYEE_DB,
+  only read here). Role LAB_SUPPORT is an admin, everybody else is staff (no "Manage" section). AssetDesk keeps no logins of its own.
+  Only without MongoDB (trying it out on local files) there are two test accounts: admin / admin123 and staff / adv123.
 - Every assignment, shift, stock transaction and maintenance record stores who made it ("by").
 - Staff cannot add products directly: their Add Product becomes a request that an admin approves or rejects.
 - Invoice files are stored in ./data/uploads.
@@ -301,20 +302,66 @@ def hash_pw(password, salt=None):
     return salt, h
 
 
-def load_users():
+LOGIN_COLL = "users"  # in the Daily Entry database: userId, name, role, passwordHash (bcrypt), active
+LOGIN_ADMIN_ROLES = {x.strip().lower() for x in (os.environ.get("LOGIN_ADMIN_ROLES") or "LAB_SUPPORT").split(",") if x.strip()}
+LOGIN_ROLES = {x.strip().lower() for x in os.environ.get("LOGIN_ROLES", "").split(",") if x.strip()}  # who else may sign in; empty = everybody
+OLD_LOGINS = not USE_MONGO or os.environ.get("LOGIN_SOURCE", "").strip().lower() == "assetdesk"  # the way back in if the link breaks
+_LOGIN = {}
+
+
+def load_users(fresh=False):
+    """Everybody who can sign in: [{username, name, role (admin / staff), hash}]. Read from the Daily Entry database and kept one
+    minute, so somebody blocked there is out here soon after. The hashes stay in this file: never sent to a browser or a log."""
+    if OLD_LOGINS:
+        return local_users()
+    if fresh or time.time() > _LOGIN.get("until", 0):
+        try:
+            found = list(_emp_db()[LOGIN_COLL].find({}, {"userId": 1, "name": 1, "role": 1, "passwordHash": 1, "active": 1}).limit(20000))
+            problem = "" if found else ("Collection '%s' in '%s' is empty or not there" % (LOGIN_COLL, EMPLOYEE_DB))
+        except Exception as e:
+            problem = _emp_problem(e)
+        if problem:
+            sys.stderr.write("Daily Entry logins: %s\n" % problem)
+            raise ApiError("AssetDesk cannot read the Daily Entry logins. " + problem, 503)
+        users, count = [], {}
+        for d in found:
+            name, role = s(d.get("userId")).lower(), s(d.get("role")).lower()
+            if not name or s(d.get("active")).lower() in GONE or not isinstance(d.get("passwordHash"), str):
+                continue
+            count[name] = count.get(name, 0) + 1
+            if role in LOGIN_ADMIN_ROLES or not LOGIN_ROLES or role in LOGIN_ROLES:
+                users.append({"username": name, "name": s(d.get("name")) or name, "role": "admin" if role in LOGIN_ADMIN_ROLES else "staff", "hash": d["passwordHash"],
+                              "mark": hashlib.sha256(("daily|%s|%s" % (d["_id"], d["passwordHash"])).encode("utf-8")).hexdigest()})
+        # a userId that is there twice signs nobody in: nothing tells which of the two is meant
+        _LOGIN.update(until=time.time() + 60, users=[u for u in users if count[u["username"]] == 1])
+    return _LOGIN["users"]
+
+
+def local_users():
+    """The two test accounts, or AssetDesk's logins from before v4.5 (left as they were; only used with LOGIN_SOURCE=assetdesk)."""
     text = store_get("users")
-    if text is None:
-        users = []
-        for u, name, role, pw in DEFAULT_USERS:
-            salt, h = hash_pw(pw)
-            users.append({"username": u, "name": name, "role": role, "salt": salt, "hash": h})
-        save_users(users)
-        return users
-    return json.loads(text)
-
-
-def save_users(users):
+    if text is not None:
+        return json.loads(text)
+    users = []
+    for u, name, role, pw in DEFAULT_USERS:
+        salt, h = hash_pw(pw)
+        users.append({"username": u, "name": name, "role": role, "salt": salt, "hash": h})
     store_put("users", json.dumps(users, indent=2))
+    return users
+
+
+def password_ok(password, u):
+    if "salt" in u:
+        return hmac.compare_digest(hash_pw(password, u["salt"])[1], u["hash"])
+    try:
+        import bcrypt
+    except ImportError:
+        raise ApiError("bcrypt is not installed. Stop the server, run:  pip install -r requirements.txt  and start it again.", 500)
+    try:
+        return bcrypt.checkpw(password.encode("utf-8")[:72], u["hash"].encode("utf-8"))  # bcrypt itself only looks at 72 bytes
+    except ValueError:  # not a bcrypt value
+        sys.stderr.write("Daily Entry logins: the passwordHash of one login is not bcrypt\n")
+        return False
 
 
 _SECRET = {}
@@ -335,7 +382,7 @@ def secret_key():
 
 
 def token_sig(u, exp):
-    msg = "%s|%s|%s" % (u["username"], exp, u["hash"][:16])  # a password change ends old sessions
+    msg = "%s|%s|%s" % (u["username"], exp, u.get("mark", u["hash"])[:16])  # a password change ends old sessions
     return hmac.new(secret_key(), msg.encode("utf-8"), hashlib.sha256).hexdigest()[:40]
 
 
@@ -349,11 +396,21 @@ def public_user(u):
     return {"username": u["username"], "name": u["name"], "role": u["role"]}
 
 
-def check_login(username, password):
-    for u in load_users():
-        if u["username"].lower() == (username or "").strip().lower():
-            if hmac.compare_digest(hash_pw(password or "", u["salt"])[1], u["hash"]):
-                return u
+_TRIES = {}  # wrong passwords: (username, address) -> [time, ...]
+
+
+def check_login(username, password, address=""):
+    name, password, now = s(username).lower(), password if isinstance(password, str) else "", time.time()
+    for k in [k for k, v in _TRIES.items() if v[-1] < now - 600]:
+        del _TRIES[k]
+    tries = _TRIES.get((name, address), [])
+    if len(tries) >= 8:
+        raise ApiError("Too many wrong passwords. Wait 10 minutes and try again.", 429)
+    u = next((x for x in load_users(fresh=True) if x["username"].lower() == name), None)
+    if u and password and password_ok(password, u):
+        _TRIES.pop((name, address), None)
+        return u
+    _TRIES[(name, address)] = tries + [now]
     return None
 
 
@@ -366,59 +423,15 @@ def user_for_token(token):
             return None
     except (ValueError, TypeError):
         return None
-    u = next((x for x in load_users() if x["username"] == name), None)
-    return u if u and hmac.compare_digest(token_sig(u, exp), sig) else None
-
-
-def users_api(method, p, body, me):
-    users = load_users()
-    find = lambda name: next((u for u in users if u["username"] == name), None)
-    if method == "GET" and len(p) == 1:
-        return {"ok": True, "users": [public_user(u) for u in users]}
-    if method == "POST" and len(p) == 1:
-        username = s(body.get("username")).lower()
-        if not re.match(r"^[a-z0-9._-]{3,30}$", username):
-            raise ApiError("Username: 3-30 letters, numbers, dot, dash or underscore")
-        if find(username):
-            raise ApiError("That username already exists")
-        check_text(body.get("name"), "Display name", 80, True)
-        if len(s(body.get("password"))) < 6:
-            raise ApiError("Password must be at least 6 characters")
-        salt, h = hash_pw(s(body.get("password")))
-        users.append({"username": username, "name": s(body.get("name")) or username,
-                      "role": "admin" if body.get("role") == "admin" else "staff", "salt": salt, "hash": h})
-        save_users(users)
-        return {"ok": True, "message": "User added", "users": [public_user(u) for u in users]}
-    u = find(p[1]) if len(p) == 2 else None
-    if not u:
-        raise ApiError("User not found", 404)
-    admins = [x for x in users if x["role"] == "admin"]
-    if method == "PUT":
-        if s(body.get("name")):
-            u["name"] = s(body.get("name"))
-        role = "admin" if body.get("role") == "admin" else "staff" if body.get("role") == "staff" else u["role"]
-        if u["role"] == "admin" and role != "admin" and len(admins) == 1:
-            raise ApiError("Keep at least one admin")
-        u["role"] = role
-        if s(body.get("password")):
-            if len(s(body.get("password"))) < 6:
-                raise ApiError("Password must be at least 6 characters")
-            u["salt"], u["hash"] = hash_pw(s(body.get("password")))
-        save_users(users)
-        return {"ok": True, "message": "User updated", "users": [public_user(x) for x in users]}
-    if method == "DELETE":
-        if u["username"] == me["username"]:
-            raise ApiError("You cannot delete your own account")
-        if u["role"] == "admin" and len(admins) == 1:
-            raise ApiError("Keep at least one admin")
-        users = [x for x in users if x is not u]
-        save_users(users)  # their login cookie stops working: the user no longer exists
-        return {"ok": True, "message": "User deleted", "users": [public_user(x) for x in users]}
-    raise ApiError("Not found", 404)
+    for fresh in (False, True):  # a password changed a moment ago: look again before refusing
+        u = next((x for x in load_users(fresh) if x["username"] == name), None)
+        if u and hmac.compare_digest(token_sig(u, exp), sig):
+            return u
+    return None
 
 
 # Parts of the API only an admin may use (the "Manage" section: employees, locations, reports, settings).
-ADMIN_ONLY = {"employees", "locations", "categories", "systems", "restore", "wipe", "reset", "users", "reports", "backup", "employee-source"}
+ADMIN_ONLY = {"employees", "locations", "categories", "systems", "restore", "wipe", "reset", "reports", "backup"}
 STAFF_REPORTS = {"trash", "stock", "storage", "complaints"}   # reports staff may open from the Trash tab, Stock Transactions and Complaints
 
 
@@ -1522,20 +1535,13 @@ def monthly_xlsx(db, qs):
 
 
 # ----------------------------------------------------------------- employees from the Daily Entry Report database (shared by both apps)
-# An admin switches it on in Settings > Employees from Daily Entry. Only an admin's Edit employee writes there, and only the changed
-# fields of that one record. AssetDesk's normal save rewrites whole collections, so it must never be pointed at that database.
+# On MongoDB the employees always come from there: the people in its "users" collection, the same ones who can sign in. There is
+# nothing to set up. Only an admin's Edit employee writes there, and only the changed contact details of that one record. AssetDesk's normal save rewrites whole collections, so it must never be pointed at that database.
 EMPLOYEE_DB = os.environ.get("EMPLOYEE_DB", "").strip() or "daily_entry_repor"
-EMP_FIELDS = [  # (our field, label, names it may have there; compared without spaces, case and punctuation)
-    ("name", "Full name", ["fullname", "employeename", "empname", "facultyname", "staffname", "name", "displayname"]),
-    ("id", "Employee ID", ["employeeid", "empid", "facultyid", "staffid", "employeecode", "empcode", "empno", "employeeno", "code", "userid", "id"]),
-    ("dept", "Department", ["department", "dept", "departmentname", "team"]),
-    ("role", "Designation / role", ["designation", "role", "position", "jobtitle", "usertype"]),
-    ("phone", "Phone", ["phone", "mobile", "phonenumber", "mobilenumber", "phoneno", "mobileno", "contact", "contactno"]),
-    ("email", "Email", ["email", "emailid", "mail", "officialemail"]),
-    ("branch", "Branch / location", ["branch", "center", "centre", "location", "branchname", "centername"]),
-    ("active", "Active / status", ["active", "isactive", "status", "employeestatus"]),
-]
-SECRET_FIELD = re.compile(r"pass|pwd|hash|salt|token|secret|otp|pin$|session|aadhaar|aadhar|pan(no|number)?$|bank|account|salary|ifsc", re.I)
+EMP_FIELDS = [("name", "Full name"), ("id", "Employee ID"), ("dept", "Department"), ("role", "Designation / role"), ("phone", "Phone"),
+              ("email", "Email"), ("branch", "Branch / location"), ("active", "Active / status")]
+EMPLOYEE_SOURCE = {"collection": "users", "fields": {"name": "name", "id": "employeeId", "dept": "", "role": "role", "phone": "phone", "email": "email",
+                                                     "branch": "branch", "active": "active"}}
 GONE = {"false", "no", "0", "inactive", "resigned", "relieved", "left", "disabled", "deleted", "terminated", "blocked"}
 _EMP = {}  # the last read, kept a few minutes so that not every click asks the other database
 
@@ -1548,26 +1554,30 @@ def _emp_db():
     if not USE_MONGO:
         raise ApiError("This needs MongoDB Atlas: set MONGODB_URI first")
     if EMPLOYEE_DB == mongo().name:
-        raise ApiError("EMPLOYEE_DB must be the Daily Entry database, not AssetDesk's own database")
-    return mongo().client[EMPLOYEE_DB]
+        raise ApiError("EMPLOYEE_DB (.env or Vercel) must be the Daily Entry database, not AssetDesk's own database")
+    return mongo().client[_emp_db_name()]
 
 
-def _emp_fields(coll):
-    """Field names of a collection (from a few records), without passwords and other private ones."""
-    keys = {}
-    for d in _emp_db()[coll].find({}).sort("_id", -1).limit(30):
-        for k, v in d.items():
-            if k != "_id" and not SECRET_FIELD.search(k) and not isinstance(v, (dict, list, bytes)):
-                keys[k] = 1
-    return list(keys)
+_REAL = {}
 
 
-def _emp_guess(fields):
-    left, out = {_key(f): f for f in reversed(fields)}, {}
-    for k, _, names in EMP_FIELDS:
-        hit = next((left[n] for n in names if n in left and left[n] not in out.values()), "")
-        out[k] = hit
-    return out
+def _emp_db_name():
+    """The real name of EMPLOYEE_DB. A database can have been created with a tab or space around its name, which nobody sees in Atlas
+    and which .env and Vercel cannot hold, so the name is looked up without them. Nothing there is renamed."""
+    if "name" not in _REAL:
+        client = mongo().client
+        try:
+            like = [n for n in client.list_database_names() if n.strip() == EMPLOYEE_DB and n != mongo().name]
+        except Exception as e:  # not allowed to list databases
+            sys.stderr.write("Database names: %s\n" % str(e)[:200])
+            like = []
+        like.sort(key=lambda n: n != EMPLOYEE_DB)  # the exact name first ...
+        if len(like) > 1:  # ... unless only the other one holds the logins
+            like.sort(key=lambda n: client[n][LOGIN_COLL].find_one({}, {"_id": 1}) is None)
+        if not like:
+            return EMPLOYEE_DB
+        _REAL["name"] = like[0]
+    return _REAL["name"]
 
 
 def _emp_read(src):
@@ -1575,11 +1585,11 @@ def _emp_read(src):
     use = {k: f for k, f in src["fields"].items() if f}
     plain = lambda v: "" if v is None or type(v).__name__ in ("ObjectId", "dict", "list", "bytes") else s(v)
     out, names, ids = [], set(), set()
-    for d in _emp_db()[src["collection"]].find({}, {f: 1 for f in use.values()}).limit(5000):
+    for d in _emp_db()[src["collection"]].find({}, dict({f: 1 for f in use.values()}, code=1)).limit(5000):
         p = {k: re.sub(r"\s+", " ", plain(d.get(f)))[:120] for k, f in use.items()}
         if not p.get("name") or ("active" in p and p.pop("active").lower() in GONE):
             continue
-        p["id"], p["ref"] = p.get("id") or str(d["_id"])[-8:], str(d["_id"])
+        p["id"], p["ref"] = p.get("id") or plain(d.get("code")) or str(d["_id"])[-8:], str(d["_id"])
         if p["id"] in ids:
             p["id"] += "-" + str(d["_id"])[-4:]
         if p["name"].lower() in names:  # products are linked by name, so two people cannot share one
@@ -1615,6 +1625,7 @@ def _emp_problem(e):
 def apply_employee_source(db):
     """Puts the Daily Entry employees in the people list. The lab / room set here stays; people typed in AssetDesk before are
     kept and marked old, because products or history may still carry their names."""
+    db["employeeSource"] = EMPLOYEE_SOURCE if USE_MONGO else {}
     if not employee_source_on(db):
         for p in db["people"]:
             p.pop("old", None)
@@ -1647,12 +1658,22 @@ def apply_employee_source(db):
     db["people"] = people
 
 
+EMP_EDITABLE = {"phone"}  # role, branch and email can decide who gets in and what they see, so they are only changed in the Daily Entry app
+
+
+def employee_locked(db):
+    """Details that are shown here but only changed in the Daily Entry app."""
+    return [k for k in ("dept", "role", "phone", "email", "branch") if k not in EMP_EDITABLE] if employee_source_on(db) else []
+
+
 def employee_shared_save(db, cur, body):
-    """Edit employee: department, designation, phone, email and branch go back to the Daily Entry database."""
+    """Edit employee: the phone number goes back to the Daily Entry database."""
     fields, old, new = db["employeeSource"]["fields"], {}, {}
     was_on_screen = body.get("was") if isinstance(body.get("was"), dict) else cur  # what the form showed when it was opened
-    for k, label, _ in EMP_FIELDS:
+    for k, label in EMP_FIELDS:
         if k in ("dept", "role", "phone", "email", "branch") and fields.get(k) and k in body and s(body[k]) != s(was_on_screen.get(k)):
+            if k in employee_locked(db):
+                raise ApiError(label + " can only be changed in the Daily Entry app")
             new[k] = check_text(body[k], label, 120, k == "dept")
     if not new:
         return
@@ -1690,51 +1711,21 @@ def employee_shared_save(db, cur, body):
     _EMP.clear()
 
 
-def employee_source_info(db, qs):
-    """Settings panel: the collections there, the fields of the chosen one and the first employees as a check."""
-    src = db.get("employeeSource") or {}
-    out = {"db": EMPLOYEE_DB, "on": employee_source_on(db), "labels": [[k, l] for k, l, _ in EMP_FIELDS], "collections": [], "error": ""}
+def login_report():
+    """Printed when the server starts on a PC, so a wrong name or a missing permission shows before the code goes live."""
+    if OLD_LOGINS:
+        return "Sign-in: AssetDesk's own old logins" + (" (LOGIN_SOURCE=assetdesk is set)" if USE_MONGO else "")
     try:
-        colls = sorted(c for c in _emp_db().list_collection_names(authorizedCollections=True) if not c.startswith("system."))
-        likely = [c for w in ("facult", "employee", "staff", "user", "member") for c in colls if w in c.lower()]
-        pick = (qs.get("collection") or [""])[0] or src.get("collection") or (likely[0] if likely else "")
-        out.update(collections=colls, collection=pick)
-        if pick:
-            out["available"] = _emp_fields(pick)
-            out["fields"] = dict(src["fields"]) if src.get("collection") == pick else _emp_guess(out["available"])
-            if out["fields"].get("name"):
-                got = _emp_read({"collection": pick, "fields": out["fields"]})
-                out.update(count=len(got), sample=got[:5])
-    except Exception as e:
-        out["error"] = _emp_problem(e)
-    return out
-
-
-def employee_source_save(db, body):
-    if body.get("off"):
-        db["employeeSource"] = {}
-        db["people"] = [{k: v for k, v in p.items() if k not in ("src", "old")} for p in db["people"]]
-        return "AssetDesk keeps its own employee list again"
-    coll = s(body.get("collection"))
-    given = body.get("fields") if isinstance(body.get("fields"), dict) else {}
+        users = load_users(fresh=True)
+    except ApiError as e:
+        return "SIGN-IN WILL NOT WORK. " + e.message
+    admins = [u["username"] for u in users if u["role"] == "admin"]
     try:
-        if coll not in _emp_db().list_collection_names(authorizedCollections=True):
-            raise ApiError("Choose the collection that holds the employees")
-        known = _emp_fields(coll)
-        src = {"collection": coll, "fields": {k: s(given.get(k)) if s(given.get(k)) in known else "" for k, _, _ in EMP_FIELDS}}
-        if not src["fields"]["name"]:
-            raise ApiError("Choose which field holds the full name")
-        got = _emp_read(src)
-    except ApiError:
-        raise
-    except Exception as e:
-        raise ApiError(_emp_problem(e))
-    if not got:
-        raise ApiError("No employees found in '%s' with these fields" % coll)
-    db["employeeSource"] = src
-    _EMP.clear()
-    apply_employee_source(db)
-    return "%d employees now come from the Daily Entry database" % len(got)
+        import bcrypt  # noqa: F401
+    except ImportError:
+        return "SIGN-IN WILL NOT WORK. Run:  pip install -r requirements.txt  and start again."
+    return "Sign-in: %d logins from '%s', %d of them admins (%s)%s" % (len(users), EMPLOYEE_DB, len(admins), ", ".join(admins[:10]) or "nobody",
+        "" if admins else ". NOBODY CAN OPEN SETTINGS: give somebody the role " + ", ".join(sorted(LOGIN_ADMIN_ROLES)).upper())
 
 
 def more_get(p, qs):
@@ -1752,8 +1743,6 @@ def more_get(p, qs):
         return monthly(load_db(), qs)
     if p == ["monthly.xlsx"]:
         return monthly_xlsx(load_db(), qs)
-    if p == ["employee-source"]:
-        return employee_source_info(load_db(), qs)
     return None
 
 
@@ -2800,7 +2789,7 @@ def state(db):
             "nextIds": {"ASSET": next_product_id(db, "ASSET"), "COMPONENT": next_product_id(db, "COMPONENT")},
             "users": [public_user(u) for u in load_users()] if ACTOR.get("role") == "admin" else [],
             "activities": ACTIVITIES, "places": PLACES, "dayStart": DAY_START,
-            "activityRequired": ACTIVITY_REQUIRED, "notPerformance": NOT_PERFORMANCE, "employeesFrom": employee_source_on(db)}
+            "activityRequired": ACTIVITY_REQUIRED, "notPerformance": NOT_PERFORMANCE, "employeesFrom": employee_source_on(db), "employeeLocked": employee_locked(db)}
 
 
 # ----------------------------------------------------------------- reports (shown in the app, exported to Excel)
@@ -3257,8 +3246,6 @@ def handle_api(method, parts, body, qs):
                 raise ApiError("Only an admin can delete complaints", 403)
             db["complaints"].remove(find_complaint(db, p[1]))
             res = "Complaint deleted"
-    elif p == ["employee-source"] and method == "PUT":
-        res = employee_source_save(db, body)
     elif p == ["assign"] and method == "POST":
         res = assign(db, body)
     elif p == ["trash"] and method == "POST":
@@ -3464,6 +3451,12 @@ class Handler(BaseHTTPRequestHandler):
         # on https (Vercel) the login cookie is marked Secure
         return "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
 
+    def address(self):
+        """Who is asking, to slow down password guessing. Vercel sets this header itself; elsewhere anybody could, so it is not used."""
+        if ON_VERCEL:
+            return (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        return getattr(self, "client_address", ("",))[0]
+
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.command, self.path))
 
@@ -3502,8 +3495,10 @@ class Handler(BaseHTTPRequestHandler):
                     body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
                 with LOCK:
                     # ---- login / logout (no session needed)
+                    if parts == ["login"] and method == "GET":
+                        return self.send(200, {"ok": True, "daily": not OLD_LOGINS})
                     if parts == ["login"] and method == "POST":
-                        u = check_login(body.get("username"), body.get("password"))
+                        u = check_login(body.get("username"), body.get("password"), self.address())
                         if not u:
                             raise ApiError("Wrong username or password", 401)
                         token = make_token(u)
@@ -3523,8 +3518,6 @@ class Handler(BaseHTTPRequestHandler):
                     ACTOR["name"], ACTOR["role"], ACTOR["username"] = me["name"], me["role"], me["username"]
                     if parts == ["me"]:
                         return self.send(200, {"ok": True, "user": public_user(me)})
-                    if parts[0] == "users":
-                        return self.send(200, users_api(method, parts, body, me))
                     if parts == ["uploads"] and method == "POST":
                         return self.send(200, save_upload(body))
                     if method == "GET" and parts[0] == "uploads" and len(parts) == 2:
@@ -3646,7 +3639,7 @@ def main():
     try:
         with LOCK:
             save_db(load_db())  # create / upgrade the inventory (data/data.json or Atlas)
-            save_users(load_users())  # create the default admin / staff accounts
+            signin = login_report()
             moved = copy_local_uploads_to_mongo()
     except MongoProblem as e:
         sys.exit(str(e))
@@ -3655,6 +3648,7 @@ def main():
             sys.exit("Cannot connect to MongoDB Atlas: %s\nCheck MONGODB_URI in .env (user, password) and Atlas > Network Access." % e)
         raise
     print("Data is stored in: " + (STORAGE_NAME + " (database '%s')" % mongo().name if USE_MONGO else os.path.abspath(DATA_DIR)))
+    print(signin)
     if USE_MONGO and moved:
         print("Copied %d invoice file(s) from data/uploads into MongoDB Atlas" % moved)
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)

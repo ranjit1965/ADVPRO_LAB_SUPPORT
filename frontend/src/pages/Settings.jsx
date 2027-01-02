@@ -1,11 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
-import { ArrowUpDown, DatabaseBackup, Download, Pencil, Plus, Tags, Trash2, Upload, UserCog } from 'lucide-react';
-import { api, enc } from '../api';
-import { NameModal, UserModal, WipeModal } from '../components/modals';
-import { EmployeeSource } from '../components/employeesource';
+import { useState, useRef } from 'react';
+import { ArrowUpDown, DatabaseBackup, Download, Pencil, Tags, Trash2, Upload } from 'lucide-react';
+import { enc } from '../api';
+import { NameModal, WipeModal } from '../components/modals';
 import { MultiSelect, PageHead } from '../components/ui';
 import { DropdownPanel } from './DailyEntry';
-import { WIPE, iconFor, muted } from '../utils';
+import { WIPE, iconFor } from '../utils';
 
 export function Settings({ ctx }) {
   const { db } = ctx.state;
@@ -44,19 +43,7 @@ export function Settings({ ctx }) {
           <button className="btn danger" disabled={!scopes.length} onClick={() => ctx.open(<WipeModal ctx={ctx} scopes={scopes} />)}><Trash2 />Delete data</button></div>
       </div></div>
     </div>
-    <UsersPanel ctx={ctx} />
-    <EmployeeSource ctx={ctx} />
     <DropdownPanel ctx={ctx} />
-    <div className="notice" style={{ marginTop: 16 }}>Data is stored on the computer running server.py. Anyone who can open the server address can use it; for a multi-user office deployment add user logins and run it behind a secure web server.</div>
+    <div className="notice" style={{ marginTop: 16 }}>{ctx.state.storage === 'MongoDB Atlas' ? 'Data is stored in MongoDB Atlas.' : 'Data is stored on the computer running server.py.'}{ctx.state.storage === 'MongoDB Atlas' && ' People sign in with their Daily Entry Report username and password. The role LAB_SUPPORT there has full access here, every other role is staff. Add, block or reset a login in the Daily Entry app.'}</div>
   </>;
-}
-
-export function UsersPanel({ ctx }) {
-  const [users, setUsers] = useState([]);
-  useEffect(() => { api('GET', 'users').then(r => setUsers(r.users)).catch(e => ctx.toast(e.message, true)); }, []);
-  const del = async u => { if (!confirm('Delete user ' + u.username + '?')) return; try { const r = await api('DELETE', 'users/' + enc(u.username)); setUsers(r.users); ctx.toast(r.message); } catch (e) { ctx.toast(e.message, true); } };
-  return <div className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h3><UserCog />Users &amp; logins</h3><button className="btn primary" onClick={() => ctx.open(<UserModal ctx={ctx} onDone={setUsers} />)}><Plus />Add user</button></div>
-    <div className="table-wrap"><table><thead><tr><th>Username</th><th>Name (shown in logs)</th><th>Role</th><th>Actions</th></tr></thead>
-      <tbody>{users.map(u => <tr key={u.username}><td>{u.username}{u.username === ctx.me.username && <small style={muted}>you</small>}</td><td>{u.name}</td><td><span className={'tag ' + (u.role === 'admin' ? 'assigned' : 'available')}>{u.role === 'admin' ? 'Admin' : 'Staff'}</span></td>
-        <td><button className="icon-btn" title="Edit / reset password" onClick={() => ctx.open(<UserModal ctx={ctx} user={u} onDone={setUsers} />)}><Pencil /></button>{' '}{u.username !== ctx.me.username && <button className="icon-btn" title="Delete" onClick={() => del(u)}><Trash2 /></button>}</td></tr>)}</tbody></table></div></div>;
 }

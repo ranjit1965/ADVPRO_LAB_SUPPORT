@@ -65,6 +65,7 @@ export function App() {
     },
     me: state ? state.me : null,
     isAdmin: !!(state && state.me && state.me.role === 'admin'),
+    seesPeople: !!(state && state.me && state.me.role === 'admin' && !state.me.lab), // Employees page and everybody's month: not for lab support
     pendingRequests: state ? (state.db.requests || []).filter(r => r.status === 'Pending' && (state.me.role === 'admin' || r.requestedBy === state.me.name)).length : 0,
     basket, setBasket,
     addToBasket: ids => setBasket(b => [...b, ...ids.filter(id => !b.includes(id))]),
@@ -78,14 +79,15 @@ export function App() {
   if (needLogin) return <Login expired={expired} onLogin={() => load(true)} />;
   if (error) return <div style={{ padding: 40, fontFamily: 'sans-serif' }}><h2>Cannot reach the AssetDesk server</h2><p>{error}</p><p>Start it with <b>python server.py</b> and open <b>http://localhost:8000</b>.</p></div>;
   if (!state) return <div style={{ padding: 40, fontFamily: 'sans-serif', color: '#667085' }}>Loading…</div>;
-  const staffBlocked = !ctx.isAdmin && ['people', 'employee', 'labs', 'location', 'reports', 'settings'].includes(page);
+  const staffBlocked = (!ctx.isAdmin && ['labs', 'location', 'reports', 'settings'].includes(page)) || (!ctx.seesPeople && ['people', 'employee'].includes(page));
+  const manage = MANAGE.filter(([k]) => k !== 'people' || ctx.seesPeople);
   const Page = staffBlocked ? Dashboard : PAGES[page];
   const active = page === 'employee' ? 'people' : page === 'location' ? 'labs' : page;
   // re-bind modal ctx to the latest state so open dialogs see fresh data
   const modalEl = modal && React.cloneElement(modal, { ctx });
-  const pages = ctx.isAdmin ? [...MENU, ...MANAGE, ['settings', SettingsIcon, 'Settings']] : MENU;
+  const pages = ctx.isAdmin ? [...MENU, ...manage, ['settings', SettingsIcon, 'Settings']] : MENU;
   return <DeviceCtx.Provider value={ctx.showDevice}><div className="app">
-    <Sidebar ctx={ctx} menu={MENU} manage={MANAGE} active={staffBlocked ? 'dashboard' : active} onLogout={logout} drawer={drawer} onClose={() => setDrawer(false)} />
+    <Sidebar ctx={ctx} menu={MENU} manage={manage} active={staffBlocked ? 'dashboard' : active} onLogout={logout} drawer={drawer} onClose={() => setDrawer(false)} />
     <div className="main">
       <Topbar ctx={ctx} pages={pages} onLogout={logout} drawer={drawer} onMenu={() => setDrawer(true)} />
       <main className="content"><section className="page active" key={page + (sel || '')}><Page ctx={ctx} /></section></main>

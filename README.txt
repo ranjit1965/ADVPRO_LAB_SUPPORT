@@ -1,4 +1,4 @@
-ASSETDESK v4.8 — Python backend + React app (Vite)
+ASSETDESK v5.0 — Python backend + React app (Vite)
 
 RUN (no Node.js needed: the React app is already built into static/)
 1. Install Python 3.8 or newer (see requirements.txt).
@@ -15,7 +15,7 @@ WORK ON THE REACT APP (needs Node.js 18 or newer)
 
 LOGIN (on MongoDB: the username and password of the Daily Entry Report app)
    AssetDesk reads the collection "users" in EMPLOYEE_DB: userId, passwordHash (bcrypt), name, role, active. It never writes there.
-   Role LAB_SUPPORT    admin, full access (other roles: LOGIN_ADMIN_ROLES in .env / Vercel)
+   Role LAB_SUPPORT    admin, but without the Employees page, and the Monthly Report shows only their own month (other roles: LOGIN_ADMIN_ROLES in .env / Vercel)
    Every other role    staff. To let only some roles in, set LOGIN_ROLES.
    Add, block (active: false) or reset a login in the Daily Entry app; AssetDesk follows within a minute.
    "python server.py" prints how many logins and admins it found. Check that line before you push to Vercel.
@@ -78,12 +78,22 @@ MONTHLY REPORT (sidebar > Monthly Report)
 EMPLOYEES (on MongoDB: always the people of the Daily Entry Report app, nothing to set up)
    Everybody active in the collection "users" of EMPLOYEE_DB: name, employeeId (or code), role, phone, email, branch. Both databases
    must be in the same Atlas cluster, and the user in MONGODB_URI must be able to read there. Changes made in the Daily Entry app appear
-   within 5 minutes. AssetDesk never writes to that database. Only an employee's location is kept here; everything else is changed in the Daily
+   within 5 minutes. AssetDesk never changes the people there. Only an employee's location is kept here; everything else is changed in the Daily
    Entry app. The names are the list in Complaints, Assignments, products and the faculty name in Daily Entry (Class, Seminar, Raise
    Complaint).
    If you change the Daily Entry app, keep the collection "users" and these field names, or sign-in and the lists stop:
    userId, passwordHash, name, role, active, employeeId, code, phone, email, branch.
    Never set MONGODB_URI to that database: AssetDesk rewrites its own collections.
+
+LAB SUPPORT ENTRIES IN THE DAILY ENTRY APP
+   Every Daily Entry of a LAB_SUPPORT person is also saved as a row in "daily_entries" of EMPLOYEE_DB, in the same moment. If that
+   row cannot be written, nothing is saved. Editing or deleting the entry here does the same there. AssetDesk only touches its own rows:
+   id "ADK-1", "ADK-2" ... and source "assetdesk". Change those entries in AssetDesk, not in the Daily Entry app. Leave / Week off is
+   not sent. "biometric_days" is never touched. The user in MONGODB_URI needs readWrite on both databases.
+   Row: id, facultyCode (code), facultyName, activityDate, facultyIn, timeFrom, timeTo, activityType, details {}, outstation, createdBy,
+   createdAt, updatedAt, searchText, source. In details: the fields of the activity plus issueFaced, issueType, issueDetails.
+   activityType: class, seminar, marketing, learning (Course Preparation), selfLearning, facultyDevelopment, travelling, others,
+   complaint (Raise Complaint); new: complaints, troubleshooting, techSupport, repair, labMaintenance, examAdmit, vpnAssign.
 
 CUPBOARDS, SHELVES AND BOXES (Inventory > "Cupboards & shelves" tab)
    Add a cupboard (name + room), shelves inside it and boxes on a shelf. Add items to a shelf or a box: any item

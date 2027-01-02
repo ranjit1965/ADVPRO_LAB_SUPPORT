@@ -40,7 +40,7 @@ import threading
 import time
 import traceback
 import webbrowser
-from datetime import date
+from datetime import date, datetime, timezone
 from xml.sax.saxutils import escape as xml_escape
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, quote, unquote
@@ -316,7 +316,7 @@ def load_users(fresh=False):
         return local_users()
     if fresh or time.time() > _LOGIN.get("until", 0):
         try:
-            found = list(_emp_db()[LOGIN_COLL].find({}, {"userId": 1, "name": 1, "role": 1, "passwordHash": 1, "active": 1}).limit(20000))
+            found = list(_emp_db()[LOGIN_COLL].find({}, {"userId": 1, "code": 1, "name": 1, "role": 1, "passwordHash": 1, "active": 1}).limit(20000))
             problem = "" if found else ("Collection '%s' in '%s' is empty or not there" % (LOGIN_COLL, EMPLOYEE_DB))
         except Exception as e:
             problem = _emp_problem(e)
@@ -330,7 +330,7 @@ def load_users(fresh=False):
                 continue
             count[name] = count.get(name, 0) + 1
             if role in LOGIN_ADMIN_ROLES or not LOGIN_ROLES or role in LOGIN_ROLES:
-                users.append({"username": name, "name": s(d.get("name")) or name, "role": "admin" if role in LOGIN_ADMIN_ROLES else "staff", "hash": d["passwordHash"],
+                users.append({"username": name, "name": s(d.get("name")) or name, "role": "admin" if role in LOGIN_ADMIN_ROLES else "staff", "hash": d["passwordHash"], "lab": role == "lab_support", "code": s(d.get("code")),
                               "mark": hashlib.sha256(("daily|%s|%s" % (d["_id"], d["passwordHash"])).encode("utf-8")).hexdigest()})
         # a userId that is there twice signs nobody in: nothing tells which of the two is meant
         _LOGIN.update(until=time.time() + 60, users=[u for u in users if count[u["username"]] == 1])
@@ -393,7 +393,8 @@ def make_token(u):
 
 
 def public_user(u):
-    return {"username": u["username"], "name": u["name"], "role": u["role"]}
+    out = {"username": u["username"], "name": u["name"], "role": u["role"]}
+    return dict(out, lab=True) if u.get("lab") else out  # lab support: an admin without the Employees page and the others' months
 
 
 _TRIES = {}  # wrong passwords: (username, address) -> [time, ...]
@@ -1162,6 +1163,92 @@ def daily_solve(db, eid):
     return "Issue marked solved"
 
 
+# ---- lab support entries are also rows of the Daily Entry app (collection "daily_entries"), so its reports and its auto-inactive job
+# count them. AssetDesk only ever changes or deletes rows that it made itself: "source" is "assetdesk" and "id" starts with ADK-.
+DAILY_ROWS = "daily_entries"
+DAILY_TYPES = {"Class": "class", "Seminar / Work Shop": "seminar", "Marketing Support": "marketing", "Course Preparation": "learning",
+               "Self Learning / Knowledge Sharing": "selfLearning", "Faculty Development": "facultyDevelopment", "Travelling Time": "travelling",
+               "Others": "others", "Raise Complaint": "complaint", "Create Complaint": "complaint",  # the app's own types; below: new ones
+               "Complaints": "complaints", "Troubleshooting": "troubleshooting", "Tech Support": "techSupport", "Repair": "repair",
+               "Lab Maintenance": "labMaintenance", "Exam Admit": "examAdmit", "VPN Assign": "vpnAssign"}
+_UNDO = []  # takes back the row if AssetDesk's own save fails right after it
+
+
+def _daily_rows():
+    return _emp_db()[DAILY_ROWS]
+
+
+def _mirrored(e, user):
+    return USE_MONGO and bool(e.get("dailyId") or user.get("lab"))
+
+
+def _daily_try(work):
+    try:
+        return work()
+    except ApiError:
+        raise
+    except Exception as x:
+        if type(x).__name__ == "DuplicateKeyError":
+            raise ApiError("The Daily Entry app already has an entry of this person that starts at this time. Nothing was saved.")
+        sys.stderr.write("Daily Entry rows: %s\n" % str(x)[:300])
+        raise ApiError("Nothing was saved, because the entry could not be written to the Daily Entry database. " + _emp_problem(x), 503)
+
+
+def mirror_check(e, user):
+    """Before anything is saved: the person needs a code there, and the time must still be free in the Daily Entry app."""
+    if not _mirrored(e, user) or not user.get("lab"):
+        return
+    if not user.get("code"):
+        raise ApiError("%s has no code in the Daily Entry app, so the entry cannot be saved there" % user["name"])
+    for r_ in _daily_try(lambda: list(_daily_rows().find({"facultyCode": user["code"], "activityDate": e["date"]}, {"id": 1, "timeFrom": 1, "timeTo": 1}).limit(200))):
+        a, b = _mins(r_.get("timeFrom")), _mins(r_.get("timeTo"))
+        if r_.get("id") != e.get("dailyId") and a is not None and b is not None and _mins(e["timeFrom"]) < b and a < _mins(e["timeTo"]):
+            raise ApiError("The Daily Entry app already has an entry of %s from %s to %s on this day" % (user["name"], r_["timeFrom"], r_["timeTo"]))
+
+
+def mirror_save(e, user):
+    if not _mirrored(e, user):
+        return
+    details = {k: s(v) for k, v in e["fields"].items() if k != "examRecord"}
+    details.update(issueFaced="Yes" if e["issue"] == "Yes" else "", issueType="", issueDetails=e["issueText"] if e["issue"] == "Yes" else "")
+    now = datetime.now(timezone.utc).isoformat()
+    row = {"activityDate": e["date"], "facultyIn": e["place"], "timeFrom": e["timeFrom"], "timeTo": e["timeTo"], "activityType": DAILY_TYPES[e["activity"]],
+           "details": details, "updatedAt": now, "searchText": " ".join(v for k, v in details.items() if v and k != "issueFaced")}
+    if user.get("lab"):
+        row.update(facultyCode=user["code"], facultyName=user["name"])
+
+    def work():
+        rows = _daily_rows()
+        if e.get("dailyId"):
+            mine = {"id": e["dailyId"], "source": "assetdesk"}
+            before = rows.find_one_and_update(mine, {"$set": row})
+            if before:
+                _UNDO.append(lambda: rows.replace_one({"_id": before["_id"]}, before))
+                return
+        if not user.get("lab"):
+            return  # deleted there, and the person is no longer lab support
+        counter = mongo()["settings"]
+        while True:  # a number of its own, so it can never be one of the app's DAE- numbers
+            counter.update_one({"_id": "dailyRows"}, {"$inc": {"n": 1}}, upsert=True)
+            new = "ADK-%d" % counter.find_one({"_id": "dailyRows"})["n"]
+            if not rows.find_one({"id": new}, {"_id": 1}):
+                break
+        at = rows.insert_one(dict(row, id=new, outstation=None, createdBy=actor(), createdAt=now, source="assetdesk")).inserted_id
+        _UNDO.append(lambda: rows.delete_one({"_id": at}))
+        e["dailyId"] = new
+    _daily_try(work)
+
+
+def mirror_delete(e):
+    if USE_MONGO and e.get("dailyId"):
+        def work():
+            rows = _daily_rows()
+            gone = rows.find_one_and_delete({"id": e["dailyId"], "source": "assetdesk"})
+            if gone:
+                _UNDO.append(lambda: rows.insert_one(gone))
+        _daily_try(work)
+
+
 def daily_add(db, body):
     user = _who(body)
     e = _entry_from(body, user)
@@ -1169,7 +1256,9 @@ def daily_add(db, body):
         e["fields"].pop(k, None)
     e["id"] = _next_store_id(db, "DAY", "dailyEntries")
     _check_entry(db, e)
+    mirror_check(e, user)
     _entry_effects(db, e, body)
+    mirror_save(e, user)
     e.update(addedBy=actor(), addedOn=today())
     db["dailyEntries"].append(e)
     return "%s %s-%s saved" % (e["activity"], e["timeFrom"], e["timeTo"])
@@ -1189,7 +1278,11 @@ def daily_update(db, eid, body):
         if e["activity"] == o["activity"] and k in o["fields"]:
             e["fields"][k] = o["fields"][k]
     _check_entry(db, e, ignore_id=eid)
+    if o.get("dailyId"):
+        e["dailyId"] = o["dailyId"]
+    mirror_check(e, user)
     _entry_effects(db, e, body)
+    mirror_save(e, user)
     if (e["issue"], e["issueText"]) != (o.get("issue"), o.get("issueText")):  # a new issue is pending again
         o.pop("issueSolvedBy", None)
         o.pop("issueSolvedOn", None)
@@ -1203,6 +1296,7 @@ def daily_delete(db, eid):
         raise ApiError("Entry not found", 404)
     if o["user"] != ACTOR.get("username") and ACTOR["role"] != "admin":
         raise ApiError("You can only delete your own entries", 403)
+    mirror_delete(o)
     db["dailyEntries"].remove(o)
     return "%s %s-%s deleted" % (o["activity"], o["timeFrom"], o["timeTo"])
 
@@ -1486,6 +1580,7 @@ def monthly(db, qs):
     if not re.match(r"^20\d{2}-(0[1-9]|1[0-2])$", month):
         raise ApiError("Choose a month")
     admin = ACTOR["role"] == "admin"
+    admin = admin and not ACTOR.get("lab")  # lab support see their own month only
     want = (qs.get("user") or [""])[0] if admin else ACTOR["username"]
     ents = [e for e in db["dailyEntries"] if e["date"][:7] == month]
     marks = [x for x in db["dayStatus"] if x["date"][:7] == month]
@@ -1541,7 +1636,7 @@ def monthly_xlsx(db, qs):
 
 # ----------------------------------------------------------------- employees from the Daily Entry Report database (shared by both apps)
 # On MongoDB the employees always come from there: the people in its "users" collection, the same ones who can sign in. There is
-# nothing to set up. AssetDesk only reads there: names, IDs, roles and contact details are shown as they are and changed in the Daily Entry app. AssetDesk's normal save rewrites whole collections, so it must never be pointed at that database.
+# nothing to set up. AssetDesk only reads the people: names, IDs, roles and contact details are shown as they are and changed in the Daily Entry app. AssetDesk's normal save rewrites whole collections, so it must never be pointed at that database.
 EMPLOYEE_DB = os.environ.get("EMPLOYEE_DB", "").strip() or "daily_entry_repor"
 EMPLOYEE_SOURCE = {"collection": "users", "fields": {"name": "name", "id": "employeeId", "dept": "", "role": "role", "phone": "phone", "email": "email",
                                                      "branch": "branch", "active": "active"}}
@@ -3108,6 +3203,7 @@ def wipe_one(db, scope):
 def handle_api(method, parts, body, qs):
     """parts = path segments after /api. Returns (message, db_changed)."""
     db = load_db()
+    _UNDO.clear()
     res, p = None, parts
     if method == "GET" and p == ["state"]:
         return state(db)
@@ -3384,7 +3480,12 @@ def handle_api(method, parts, body, qs):
             for rec in db.get(k, []):
                 if "by" not in rec:
                     rec["by"] = actor()
-    save_db(db)
+    try:
+        save_db(db)
+    except Exception:
+        for undo in _UNDO:
+            undo()
+        raise
     if isinstance(res, dict):  # e.g. an import: message plus details
         return dict(res, ok=True, state=state(db))
     return {"ok": True, "message": res, "state": state(db)}
@@ -3462,9 +3563,11 @@ class Handler(BaseHTTPRequestHandler):
                     staff_report = parts[0] == "reports" and len(parts) == 2 and parts[1].replace(".xlsx", "") in STAFF_REPORTS
                     if parts[0] in ADMIN_ONLY and me["role"] != "admin" and not staff_report:
                         raise ApiError("Only an admin can do that", 403)
+                    if parts[0] == "employees" and me.get("lab"):
+                        raise ApiError("Employees are managed in the Daily Entry app", 403)
                     if method == "DELETE" and parts[0] == "products" and me["role"] != "admin":
                         raise ApiError("Only an admin can delete products", 403)
-                    ACTOR["name"], ACTOR["role"], ACTOR["username"] = me["name"], me["role"], me["username"]
+                    ACTOR.update(name=me["name"], role=me["role"], username=me["username"], lab=bool(me.get("lab")))
                     if parts == ["me"]:
                         return self.send(200, {"ok": True, "user": public_user(me)})
                     if parts == ["uploads"] and method == "POST":

@@ -14,11 +14,11 @@ export function Monthly({ ctx }) {
   const sunday = d => new Date(m.month + '-' + String(d).padStart(2, '0') + 'T00:00:00').getDay() === 0;
   const title = new Date(month + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   return <div className="monthly">
-    <PageHead title="Monthly Report" text={'Lab support daily entries · ' + title + (ctx.isAdmin ? '' : ' · ' + ctx.me.name)}>
+    <PageHead title="Monthly Report" text={'Lab support daily entries · ' + title + (ctx.seesPeople ? '' : ' · ' + ctx.me.name)}>
       <button className="btn" onClick={() => window.print()}><Printer />Print</button><a className="btn primary" href={'/api/monthly.xlsx?month=' + month + '&user=' + encodeURIComponent(user)}><Download />Download Excel</a>
     </PageHead>
     <div className="panel no-print"><div className="toolbar"><div className="filters"><label className="exam-date">Month <input type="month" value={month} max={ctx.state.today.slice(0, 7)} onChange={e => e.target.value && setMonth(e.target.value)} /></label>
-      {ctx.isAdmin && m && <select aria-label="Person" value={user} onChange={e => setUser(e.target.value)}><option value="">Everyone</option>{m.users.map(([u, n]) => <option key={u} value={u}>{n}</option>)}</select>}</div></div></div>
+      {ctx.seesPeople && m && <select aria-label="Person" value={user} onChange={e => setUser(e.target.value)}><option value="">Everyone</option>{m.users.map(([u, n]) => <option key={u} value={u}>{n}</option>)}</select>}</div></div></div>
     {!m ? <div className="empty">Loading…</div> : <>
       <div className="stats five" style={{ marginTop: 16 }}>
         <Stat color="green" title="Days with entries" icon={<CalendarCheck />} value={sum('days')} foot={sum('leave') + ' leave · ' + sum('weekOff') + ' week off'} />

@@ -58,7 +58,7 @@ function GlobalSearch({ ctx, pages }) {
   const hits = !t ? [] : [
     ...pages.filter(([, , n]) => has(n)).slice(0, 3).map(([k, , n]) => ['Page', n, '', () => ctx.go(k)]),
     ...db.assets.filter(a => has(a.name, a.id, a.serial, a.brand, a.model)).slice(0, 6).map(a => ['Product', a.name, a.id + ' · ' + (a.employee || a.location), () => ctx.showDevice(a.id)]),
-    ...(ctx.isAdmin ? db.people.filter(p => has(p.name, p.id, p.dept)).slice(0, 4).map(p => ['Employee', p.name, p.id + ' · ' + (p.dept || 'No department'), () => ctx.go('employee', p.id)]) : []),
+    ...(ctx.seesPeople ? db.people.filter(p => has(p.name, p.id, p.dept)).slice(0, 4).map(p => ['Employee', p.name, p.id + ' · ' + (p.dept || 'No department'), () => ctx.go('employee', p.id)]) : []),
     ...(ctx.isAdmin ? db.labs.filter(l => has(l)).slice(0, 4).map(l => ['Location', l, '', () => ctx.go('location', l)]) : []),
     ...(db.storeItems || []).filter(i => !i.productId && has(i.name, i.remarks, i.category)).slice(0, 4).map(i => ['Stored item', i.name, 'Quantity ' + (i.quantity || '—'), inStore]),
   ];
@@ -70,7 +70,7 @@ function GlobalSearch({ ctx, pages }) {
     if (e.key === 'ArrowUp') { e.preventDefault(); setAt((at - 1 + hits.length) % hits.length); }
     if (e.key === 'Enter') { e.preventDefault(); pick(hits[Math.min(at, hits.length - 1)]); }
   };
-  return <div className="gsearch"><Search /><input value={q} aria-label="Search" placeholder={ctx.isAdmin ? 'Search products, employees, locations...' : 'Search products, stored items...'}
+  return <div className="gsearch"><Search /><input value={q} aria-label="Search" placeholder={ctx.seesPeople ? 'Search products, employees, locations...' : ctx.isAdmin ? 'Search products, locations...' : 'Search products, stored items...'}
     onChange={e => { setQ(e.target.value); setAt(0); setShow(true); }} onFocus={() => setShow(true)} onBlur={() => setShow(false)} onKeyDown={key} />
     {show && t && <div className="pop gsearch-list">{hits.length ? hits.map((h, i) => <button key={i} type="button" className={i === at ? 'on' : ''} onMouseDown={e => e.preventDefault()} onMouseEnter={() => setAt(i)} onClick={() => pick(h)}>
       <span><b>{h[1]}</b>{h[2] && <small>{h[2]}</small>}</span><em>{h[0]}</em></button>) : <div className="pop-empty">Nothing found for “{q.trim()}”</div>}</div>}

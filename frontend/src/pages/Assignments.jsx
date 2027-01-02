@@ -36,7 +36,7 @@ export function Assignments({ ctx }) {
 
       {tab === 'employees' && <div className="card-grid">{db.people.filter(p => (!p.old || empDevs(p).length) && match(p.name, p.dept, p.location, ...empDevs(p).map(a => a.name + ' ' + a.id))).map(p => { const d = empDevs(p);
         return <DropZone key={p.id} className="drop-card" onDrop={ids => ctx.move(ids, { type: 'employee', id: p.id })} hint={'Drop to assign to ' + p.name}>
-          <div className="drop-card-head"><span className="avatar sm">{p.name.split(' ').map(x => x[0]).join('').slice(0, 2).toUpperCase()}</span><div><strong className={ctx.isAdmin ? 'link' : ''} onClick={() => ctx.isAdmin && ctx.go('employee', p.id)}>{p.name}</strong><small>{p.dept || 'No department'} · {p.location || 'No location'}</small></div><span className="count">{d.length}</span></div>
+          <div className="drop-card-head"><span className="avatar sm">{p.name.split(' ').map(x => x[0]).join('').slice(0, 2).toUpperCase()}</span><div><strong className={ctx.seesPeople ? 'link' : ''} onClick={() => ctx.seesPeople && ctx.go('employee', p.id)}>{p.name}</strong><small>{p.dept || 'No department'} · {p.location || 'No location'}</small></div><span className="count">{d.length}</span></div>
           <div className="drop-card-body">{d.length ? d.map(a => <Chip key={a.id} a={a} ctx={ctx} />) : <div className="drop-hint">Drop products here to assign</div>}</div>
         </DropZone>; })}{!db.people.length && <div className="empty">No employees yet. Add them on the Employees page.</div>}</div>}
 
